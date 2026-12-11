@@ -61,8 +61,9 @@ Scripts
 - `npm run dev` — Start with nodemon
 - `npm start` — Start in production
 - `npm run lint` / `npm run lint:fix` — ESLint (flat config)
-- `npm run create-indexes` — Ensure required DB indexes
-- `npm run analyze-performance` / `npm run db-optimize` — Diagnostics
+- `npm test` — Unit tests (`node --test`)
+
+Database indexes are created by the nightly sync (`upload-scripts/src/api-uploader.js`).
 
 API
 

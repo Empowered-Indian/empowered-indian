@@ -537,6 +537,9 @@ async function uploadWorksRecommended(db, transformedData, names = COLLECTIONS) 
   // Create indexes
   await collection.createIndex({ mpName: 1, house: 1, lsTerm: 1 })
   await collection.createIndex({ house: 1, lsTerm: 1, isCompleted: 1, recommendationDate: -1 })
+  // Outstanding works for a state (/works/recommended, /works/constituencies):
+  // tight bounds on house/term/state plus the isCompleted != true filter.
+  await collection.createIndex({ house: 1, lsTerm: 1, state: 1, isCompleted: 1 })
   await collection.createIndex({ workId: 1 })
   try {
     await collection.createIndex(

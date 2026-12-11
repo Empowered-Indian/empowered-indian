@@ -2,7 +2,23 @@ const { getCollection } = require('../utils/database')
 const { Parser } = require('json2csv')
 const { secureLogger } = require('../utils/logger')
 const { getLsTermSelection } = require('../utils/lsTerm')
-const { escapeRegex } = require('../utils/validators')
+const { ObjectId } = require('mongodb')
+const { escapeRegex, isValidObjectId } = require('../utils/validators')
+const { buildStateMatch } = require('../utils/stateFilter')
+const { buildYearRange } = require('../utils/worksQuery')
+
+// Hard cap on rows per CSV export so one request cannot build an unbounded
+// file in memory. Callers asking for more get a 413 and should narrow filters.
+const MAX_EXPORT_ROWS = 50000
+
+// mp_id is stored as an ObjectId; accept legacy string copies too.
+const mpIdMatch = mpId => (isValidObjectId(mpId) ? { $in: [mpId, new ObjectId(mpId)] } : mpId)
+
+const tooManyRows = res =>
+  res.status(413).json({
+    success: false,
+    message: `Export is limited to ${MAX_EXPORT_ROWS} rows. Please narrow the filters.`,
+  })
 
 // Export completed works as CSV
 const exportCompletedWorksCSV = async (req, res) => {
@@ -12,17 +28,19 @@ const exportCompletedWorksCSV = async (req, res) => {
     // Build match conditions (same as getCompletedWorks)
     const matchConditions = {}
 
-    if (mp_id) matchConditions.mp_id = mp_id
-    if (state) matchConditions.state = new RegExp(escapeRegex(state), 'i')
+    if (mp_id) matchConditions.mp_id = mpIdMatch(mp_id)
+    const stateMatch = await buildStateMatch(state)
+    if (stateMatch !== undefined) matchConditions.state = stateMatch
     if (district) matchConditions.constituency = district
     if (category) matchConditions.workCategory = new RegExp(escapeRegex(category), 'i')
-    // year filter applied after projecting year from completedDate for compatibility
+    const yearRange = buildYearRange(year)
+    if (yearRange) matchConditions.completedDate = yearRange
 
     if (min_cost !== undefined || max_cost !== undefined) {
       const costFilter = {}
       if (min_cost !== undefined) costFilter.$gte = parseFloat(min_cost)
       if (max_cost !== undefined) costFilter.$lte = parseFloat(max_cost)
-      matchConditions.cost = costFilter
+      matchConditions.finalAmount = costFilter
     }
 
     const worksCollection = await getCollection('works_completed')
@@ -50,20 +68,7 @@ const exportCompletedWorksCSV = async (req, res) => {
     // excluded completed recommendations before metrics v2.
     const pipeline = [
       { $match: { $and: [matchConditions, houseGate] } },
-      {
-        $lookup: {
-          from: 'mps',
-          localField: 'mpName',
-          foreignField: 'name',
-          as: 'mp_details',
-        },
-      },
-      {
-        $unwind: {
-          path: '$mp_details',
-          preserveNullAndEmptyArrays: true,
-        },
-      },
+      { $limit: MAX_EXPORT_ROWS + 1 },
       {
         $project: {
           'Work ID': { $ifNull: ['$workId', '$work_id'] },
@@ -80,23 +85,10 @@ const exportCompletedWorksCSV = async (req, res) => {
           IDA: '$ida',
         },
       },
-      ...(year
-        ? [
-            {
-              $match: {
-                $expr: {
-                  $eq: [
-                    { $year: { $toDate: { $ifNull: ['$completedDate', '$completion_date'] } } },
-                    parseInt(year),
-                  ],
-                },
-              },
-            },
-          ]
-        : []),
     ]
 
     const works = await worksCollection.aggregate(pipeline, { allowDiskUse: true }).toArray()
+    if (works.length > MAX_EXPORT_ROWS) return tooManyRows(res)
 
     if (works.length === 0) {
       return res.status(404).json({
@@ -158,11 +150,13 @@ const exportRecommendedWorksCSV = async (req, res) => {
     // Build match conditions
     const matchConditions = {}
 
-    if (mp_id) matchConditions.mp_id = mp_id
-    if (state) matchConditions.state = new RegExp(escapeRegex(state), 'i')
+    if (mp_id) matchConditions.mp_id = mpIdMatch(mp_id)
+    const stateMatch = await buildStateMatch(state)
+    if (stateMatch !== undefined) matchConditions.state = stateMatch
     if (district) matchConditions.constituency = district
     if (category) matchConditions.workCategory = new RegExp(escapeRegex(category), 'i')
-    // year filter applied after projecting from recommendationDate
+    const yearRange = buildYearRange(year)
+    if (yearRange) matchConditions.recommendationDate = yearRange
     if (status) matchConditions.status = status
 
     if (min_cost !== undefined || max_cost !== undefined) {
@@ -196,43 +190,9 @@ const exportRecommendedWorksCSV = async (req, res) => {
             }
 
     const pipeline = [
+      // isCompleted is maintained by the sync (see worksController)
       { $match: { $and: [matchConditions, houseGateR, { isCompleted: { $ne: true } }] } },
-      {
-        $lookup: {
-          from: 'works_completed',
-          let: { workId: '$workId', house: '$house', lsTerm: '$lsTerm' },
-          pipeline: [
-            {
-              $match: {
-                $expr: {
-                  $and: [
-                    { $eq: ['$workId', '$$workId'] },
-                    { $eq: ['$house', '$$house'] },
-                    { $eq: [{ $ifNull: ['$lsTerm', null] }, { $ifNull: ['$$lsTerm', null] }] },
-                  ],
-                },
-              },
-            },
-            { $limit: 1 },
-          ],
-          as: 'completedMatch',
-        },
-      },
-      { $match: { completedMatch: { $size: 0 } } },
-      {
-        $lookup: {
-          from: 'mps',
-          localField: 'mpName',
-          foreignField: 'name',
-          as: 'mp_details',
-        },
-      },
-      {
-        $unwind: {
-          path: '$mp_details',
-          preserveNullAndEmptyArrays: true,
-        },
-      },
+      { $limit: MAX_EXPORT_ROWS + 1 },
       {
         $project: {
           'Work ID': { $ifNull: ['$workId', '$work_id'] },
@@ -248,25 +208,10 @@ const exportRecommendedWorksCSV = async (req, res) => {
           IDA: '$ida',
         },
       },
-      ...(year
-        ? [
-            {
-              $match: {
-                $expr: {
-                  $eq: [
-                    {
-                      $year: { $toDate: { $ifNull: ['$recommendationDate', '$recommended_date'] } },
-                    },
-                    parseInt(year),
-                  ],
-                },
-              },
-            },
-          ]
-        : []),
     ]
 
     const works = await worksCollection.aggregate(pipeline, { allowDiskUse: true }).toArray()
+    if (works.length > MAX_EXPORT_ROWS) return tooManyRows(res)
 
     if (works.length === 0) {
       return res.status(404).json({
@@ -327,8 +272,9 @@ const exportExpendituresCSV = async (req, res) => {
     // Build match conditions
     const matchConditions = {}
 
-    if (mp_id) matchConditions.mp_id = mp_id
-    if (state) matchConditions.state = new RegExp(escapeRegex(state), 'i')
+    if (mp_id) matchConditions.mp_id = mpIdMatch(mp_id)
+    const stateMatch = await buildStateMatch(state)
+    if (stateMatch !== undefined) matchConditions.state = stateMatch
     if (payment_status) matchConditions.paymentStatus = payment_status
 
     if (year) {
@@ -371,6 +317,7 @@ const exportExpendituresCSV = async (req, res) => {
 
     const pipeline = [
       { $match: { $and: [matchConditions, houseGateE] } },
+      { $limit: MAX_EXPORT_ROWS + 1 },
       {
         $lookup: {
           from: 'mps',
@@ -404,6 +351,7 @@ const exportExpendituresCSV = async (req, res) => {
     const expenditures = await expendituresCollection
       .aggregate(pipeline, { allowDiskUse: true })
       .toArray()
+    if (expenditures.length > MAX_EXPORT_ROWS) return tooManyRows(res)
 
     if (expenditures.length === 0) {
       return res.status(404).json({
@@ -463,7 +411,8 @@ const exportMPSummaryCSV = async (req, res) => {
     // Build match conditions
     const matchConditions = { type: 'mp_summary' }
 
-    if (state) matchConditions.state = new RegExp(escapeRegex(state), 'i')
+    const stateMatch = await buildStateMatch(state)
+    if (stateMatch !== undefined) matchConditions.state = stateMatch
     // House and LS-term gating: if LS, apply selected term; if RS, leave lsTerm unconstrained; if both/unspecified, mix
     const sel = getLsTermSelection(req)
     if (house === 'Lok Sabha') {
@@ -493,7 +442,7 @@ const exportMPSummaryCSV = async (req, res) => {
           {
             $match: {
               type: 'mp_summary',
-              ...(state ? { state: new RegExp(escapeRegex(state), 'i') } : {}),
+              ...(stateMatch !== undefined ? { state: stateMatch } : {}),
             },
           },
           {

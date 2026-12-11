@@ -265,6 +265,19 @@ const getOverview = async (req, res) => {
   }
 }
 
+const percentOfAllocation = (amount, allocated) =>
+  allocated > 0 ? Math.min(((amount || 0) / allocated) * 100, 100) : 0
+
+// Fund utilization = recommended / allocated; legacy summaries without a
+// recommended total fall back to the stored value.
+const stateUtilization = state =>
+  (state.totalRecommendedAmount || 0) > 0
+    ? percentOfAllocation(state.totalRecommendedAmount, state.totalAllocated)
+    : state.utilizationPercentage || 0
+
+const stateExpenditureRate = state =>
+  percentOfAllocation(state.totalExpenditure, state.totalAllocated)
+
 // Get state-wise summary
 const getStateSummary = async (req, res) => {
   try {
@@ -321,9 +334,13 @@ const getStateSummary = async (req, res) => {
                         {
                           $divide: [
                             {
+                              // Fund utilization = amount recommended / allocated (MoSPI).
+                              // State summaries all carry the recommended total, so use it
+                              // whenever present instead of the summary's version flag;
+                              // fall back to vendor expenditure only when it is missing.
                               $cond: [
-                                { $gte: ['$minMetricsVersion', 2] },
-                                { $ifNull: ['$totalRecommendedAmount', 0] },
+                                { $gt: [{ $ifNull: ['$totalRecommendedAmount', 0] }, 0] },
+                                '$totalRecommendedAmount',
                                 { $ifNull: ['$totalExpenditure', 0] },
                               ],
                             },
@@ -409,11 +426,9 @@ const getStateSummary = async (req, res) => {
           totalExpenditure: state.totalExpenditure || 0,
           totalRecommendedAmount: state.totalRecommendedAmount || 0,
           utilizationPercentage: state.utilizationPercentage || 0,
-          expenditurePercentage:
-            state.expenditurePercentage ??
-            ((state.metricsVersion || 1) < 2 ? state.utilizationPercentage || 0 : 0),
+          expenditurePercentage: state.expenditurePercentage || 0,
           utilizationDefinition:
-            (state.minMetricsVersion || 1) >= 2
+            (state.totalRecommendedAmount || 0) > 0
               ? 'recommended_amount'
               : 'vendor_expenditure_legacy',
           mpCount: state.mpCount || 0,
@@ -438,12 +453,13 @@ const getStateSummary = async (req, res) => {
           totalAllocated: state.totalAllocated || 0,
           totalExpenditure: state.totalExpenditure || 0,
           totalRecommendedAmount: state.totalRecommendedAmount || 0,
-          utilizationPercentage: state.utilizationPercentage || 0,
-          expenditurePercentage:
-            state.expenditurePercentage ??
-            ((state.metricsVersion || 1) < 2 ? state.utilizationPercentage || 0 : 0),
+          // Same definitions as the all-houses branch above, derived from the totals.
+          utilizationPercentage: stateUtilization(state),
+          expenditurePercentage: stateExpenditureRate(state),
           utilizationDefinition:
-            (state.metricsVersion || 1) >= 2 ? 'recommended_amount' : 'vendor_expenditure_legacy',
+            (state.totalRecommendedAmount || 0) > 0
+              ? 'recommended_amount'
+              : 'vendor_expenditure_legacy',
           mpCount: state.mpCount || 0,
           totalMPs: state.mpCount || 0,
           totalWorksCompleted: state.completedWorksCount || 0,
@@ -470,6 +486,27 @@ const getStateSummary = async (req, res) => {
   }
 }
 
+// The frontend asks for up to 800 MPs at once (all MPs for statistics).
+const MP_SUMMARY_MAX_LIMIT = 1000
+const MP_SUMMARY_MAX_PAGE = 1000
+const MP_SUMMARY_SORT_FIELDS = [
+  'utilizationPercentage',
+  'recommendationUtilizationPercentage',
+  'expenditurePercentage',
+  'completionRate',
+  'totalExpenditure',
+  'totalRecommendedAmount',
+  'allocatedAmount',
+  'unspentAmount',
+  'unpaidBalance',
+  'completedWorksCount',
+  'recommendedWorksCount',
+  'pendingWorks',
+  'mpName',
+  'state',
+  'constituency',
+]
+
 // Get MP-wise summary with pagination
 const getMPSummary = async (req, res) => {
   try {
@@ -482,6 +519,30 @@ const getMPSummary = async (req, res) => {
       sortBy = 'utilizationPercentage',
       order = 'desc',
     } = req.query
+
+    const pageNum = Number(page)
+    const limitNum = Number(limit)
+    if (!Number.isInteger(pageNum) || pageNum < 1 || pageNum > MP_SUMMARY_MAX_PAGE) {
+      return res.status(400).json({
+        success: false,
+        error: `page must be an integer between 1 and ${MP_SUMMARY_MAX_PAGE}`,
+      })
+    }
+    if (!Number.isInteger(limitNum) || limitNum < 1 || limitNum > MP_SUMMARY_MAX_LIMIT) {
+      return res.status(400).json({
+        success: false,
+        error: `limit must be an integer between 1 and ${MP_SUMMARY_MAX_LIMIT}`,
+      })
+    }
+    if (!MP_SUMMARY_SORT_FIELDS.includes(sortBy)) {
+      return res.status(400).json({
+        success: false,
+        error: `sortBy must be one of: ${MP_SUMMARY_SORT_FIELDS.join(', ')}`,
+      })
+    }
+    if (order !== 'asc' && order !== 'desc') {
+      return res.status(400).json({ success: false, error: 'order must be asc or desc' })
+    }
 
     // Build query
     const lsSel = getLsTermSelection(req)

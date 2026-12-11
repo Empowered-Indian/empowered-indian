@@ -1,6 +1,6 @@
 const { Expenditure, WorksCompleted, Summary } = require('../models')
 const { getLsTermSelection } = require('../utils/lsTerm')
-const { escapeRegex } = require('../utils/validators')
+const { buildStateMatch } = require('../utils/stateFilter')
 
 // GET /api/analytics/trends - Time-based utilization trends
 const getUtilizationTrends = async (req, res, next) => {
@@ -15,7 +15,8 @@ const getUtilizationTrends = async (req, res, next) => {
 
     // Build base match conditions (non-house filters)
     const matchConditions = {}
-    if (state) matchConditions.state = new RegExp(escapeRegex(state), 'i')
+    const stateMatch = await buildStateMatch(state)
+    if (stateMatch !== undefined) matchConditions.state = stateMatch
 
     // Apply house/term gating consistently across pipelines
     const lsSel = getLsTermSelection(req)
@@ -223,7 +224,8 @@ const getTopPerformers = async (req, res, next) => {
 
     // Build term-aware match on summaries (mp_summary)
     const match = { type: 'mp_summary' }
-    if (state) match.state = new RegExp(escapeRegex(state), 'i')
+    const stateMatch = await buildStateMatch(state)
+    if (stateMatch !== undefined) match.state = stateMatch
     if (house === 'Lok Sabha') {
       const sel = getLsTermSelection(req)
       Object.assign(
@@ -304,7 +306,8 @@ const getPerformanceDistribution = async (req, res, next) => {
 
     // Term-aware match on summaries
     const match = { type: 'mp_summary' }
-    if (state) match.state = new RegExp(escapeRegex(state), 'i')
+    const stateMatch = await buildStateMatch(state)
+    if (stateMatch !== undefined) match.state = stateMatch
     const sel = getLsTermSelection(req)
     if (house === 'Lok Sabha') {
       Object.assign(

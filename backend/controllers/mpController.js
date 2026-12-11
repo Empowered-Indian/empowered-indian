@@ -2,6 +2,15 @@ const { MP, Summary, Expenditure, WorksCompleted, WorksRecommended } = require('
 const { getLsTermSelection } = require('../utils/lsTerm')
 const mongoose = require('mongoose')
 const { escapeRegex, validatePagination, isValidObjectId } = require('../utils/validators')
+const { buildStateMatch } = require('../utils/stateFilter')
+const {
+  parseBooleanParam,
+  buildYearRange,
+  buildCostRange,
+  buildSearchFilter,
+  paymentLookupStages,
+  attachPayments,
+} = require('../utils/worksQuery')
 const { normalizeMPSlug, buildMPSlug, buildMPSlugCandidates } = require('../utils/mpSlug')
 const { getDataVersion } = require('../middleware/cache')
 
@@ -439,10 +448,49 @@ const getMPDetails = async (req, res, next) => {
 }
 
 // GET /api/mplads/mps/:id/works - MP works data
+//
+// Filters: status (all|completed|recommended), category, search, year,
+// min_cost/max_cost (finalAmount for completed, recommendedAmount for
+// recommended), has_payments (recommended works only). Filtering, sorting and
+// paging all happen in MongoDB so totals and later pages are correct.
+const RECOMMENDED_MP_WORK_FIELDS = {
+  mpName: 1,
+  constituency: 1,
+  house: 1,
+  lsTerm: 1,
+  workId: 1,
+  workDescription: 1,
+  workCategory: 1,
+  recommendationDate: 1,
+  recommendedAmount: 1,
+  state: 1,
+  ida: 1,
+}
+
 const getMPWorks = async (req, res, next) => {
   try {
     const { id } = req.params
-    const { status = 'all', category, has_payments } = req.query
+    const { status = 'all', category } = req.query
+
+    if (!['all', 'completed', 'recommended'].includes(status)) {
+      return res
+        .status(400)
+        .json({ success: false, error: 'status must be all, completed or recommended' })
+    }
+    const hasPayments = parseBooleanParam(req.query.has_payments)
+    if (hasPayments === null) {
+      return res.status(400).json({ success: false, error: 'has_payments must be true or false' })
+    }
+    const yearRange = buildYearRange(req.query.year)
+    if (yearRange === null) {
+      return res.status(400).json({ success: false, error: 'Invalid year' })
+    }
+    const costRange = buildCostRange(req.query.min_cost, req.query.max_cost)
+    if (costRange === null) {
+      return res
+        .status(400)
+        .json({ success: false, error: 'min_cost and max_cost must be non-negative numbers' })
+    }
 
     // First try to find in Summary collection by ID
     let mpSummary = null
@@ -468,52 +516,53 @@ const getMPWorks = async (req, res, next) => {
     const mpConstituency = mpSummary ? mpSummary.constituency : mp.constituency
     const mpHouse = mpSummary ? mpSummary.house : mp?.house
     const lsSel = getLsTermSelection(req)
-    const _mpId = mp ? mp._id.toString() : null
 
-    // Validate and sanitize pagination
+    // Validate and sanitize pagination (limit is capped at 100)
     const { page, limit, skip } = validatePagination(req.query.page || 1, req.query.limit || 50000)
-    let works = []
-    let totalCount = 0
-    let totalCost = 0
 
-    // Build category filter - works data uses 'workCategory' field
-    const categoryFilter = category
-      ? { workCategory: { $regex: escapeRegex(category), $options: 'i' } }
-      : {}
-
-    // Build works query - use exact match for mpName and constituency (works data doesn't have mp_id field)
-    const worksQuery = {
+    // Works data has no mp_id, so match on MP name + constituency (+ house/term)
+    const baseQuery = {
       mpName: mpName,
       constituency: mpConstituency,
     }
     if (mpHouse) {
-      worksQuery.house = mpHouse
+      baseQuery.house = mpHouse
       if (mpHouse === 'Lok Sabha') {
-        worksQuery.lsTerm = lsSel === 'both' ? { $in: [17, 18] } : parseInt(lsSel, 10)
+        baseQuery.lsTerm = lsSel === 'both' ? { $in: [17, 18] } : parseInt(lsSel, 10)
       }
     }
+    if (typeof category === 'string' && category.trim()) {
+      baseQuery.workCategory = { $regex: escapeRegex(category.trim()), $options: 'i' }
+    }
+    const searchFilter = buildSearchFilter(req.query.search)
+    if (searchFilter) Object.assign(baseQuery, searchFilter)
 
-    if (status === 'completed' || status === 'all') {
-      const completedWorks = await WorksCompleted.find({
-        ...worksQuery,
-        ...categoryFilter,
-      })
-        .sort({ completedDate: -1 })
-        .skip(status === 'completed' ? skip : 0)
-        .limit(status === 'completed' ? parseInt(limit, 10) : Math.ceil(parseInt(limit, 10) / 2))
-        .lean()
+    const completedMatch = { ...baseQuery }
+    if (yearRange) completedMatch.completedDate = yearRange
+    if (costRange) completedMatch.finalAmount = costRange
 
-      works = works.concat(
-        completedWorks.map(work => ({
-          ...work,
-          status: 'completed',
-          date: work.completedDate,
-        }))
-      )
+    // isCompleted marks recommendations that also appear in works_completed;
+    // a missing flag (legacy snapshots) means outstanding.
+    const recommendedMatch = { ...baseQuery, isCompleted: { $ne: true } }
+    if (yearRange) recommendedMatch.recommendationDate = yearRange
+    if (costRange) recommendedMatch.recommendedAmount = costRange
 
-      if (status === 'completed') {
-        const completedStats = await WorksCompleted.aggregate([
-          { $match: { ...worksQuery, ...categoryFilter } },
+    const paymentFilterStages =
+      hasPayments === undefined ? [] : [...paymentLookupStages(), { $match: { hasPayments } }]
+
+    let works = []
+    let totalCount = 0
+    let totalCost = 0
+
+    if (status === 'completed') {
+      const [rows, stats] = await Promise.all([
+        WorksCompleted.find(completedMatch)
+          .sort({ completedDate: -1, _id: -1 })
+          .skip(skip)
+          .limit(limit)
+          .lean(),
+        WorksCompleted.aggregate([
+          { $match: completedMatch },
           {
             $group: {
               _id: null,
@@ -521,289 +570,119 @@ const getMPWorks = async (req, res, next) => {
               totalCost: { $sum: { $toDouble: { $ifNull: ['$finalAmount', 0] } } },
             },
           },
-        ])
-        const stats = completedStats[0] || { totalCount: 0, totalCost: 0 }
-        totalCount = stats.totalCount
-        totalCost = stats.totalCost
-      }
-    }
-
-    if (status === 'recommended' || status === 'all') {
-      // Use aggregation pipeline to filter out works that exist in completed collection
-      const recommendedWorksAggregation = [
-        { $match: { ...worksQuery, ...categoryFilter } },
-        // Remove works that exist in completed with same workId
+        ]),
+      ])
+      works = rows.map(work => ({ ...work, status: 'completed', date: work.completedDate }))
+      totalCount = stats[0]?.totalCount || 0
+      totalCost = stats[0]?.totalCost || 0
+    } else if (status === 'recommended') {
+      const [result] = await WorksRecommended.aggregate([
+        { $match: recommendedMatch },
+        ...paymentFilterStages,
         {
-          $lookup: {
-            from: 'works_completed',
-            let: {
-              workId: '$workId',
-              mpName: mpName,
-              constituency: mpConstituency,
-              house: mpHouse,
-              lsTerm:
-                mpHouse === 'Lok Sabha'
-                  ? lsSel === 'both'
-                    ? { $literal: [17, 18] }
-                    : parseInt(lsSel, 10)
-                  : null,
-            },
-            pipeline: [
+          $facet: {
+            rows: [
+              { $sort: { recommendationDate: -1, _id: -1 } },
+              { $skip: skip },
+              { $limit: limit },
               {
-                $match: {
-                  $expr: {
-                    $and: [
-                      { $eq: ['$workId', '$$workId'] },
-                      { $eq: ['$mpName', '$$mpName'] },
-                      { $eq: ['$constituency', '$$constituency'] },
-                      ...(mpHouse ? [{ $eq: ['$house', '$$house'] }] : []),
-                      ...(mpHouse === 'Lok Sabha'
-                        ? [
-                            // If both, allow in [17,18]; else exact
-                            {
-                              $cond: [
-                                { $isArray: '$$lsTerm' },
-                                { $in: ['$lsTerm', '$$lsTerm'] },
-                                { $eq: ['$lsTerm', '$$lsTerm'] },
-                              ],
-                            },
-                          ]
-                        : []),
-                    ],
-                  },
+                $project: {
+                  ...RECOMMENDED_MP_WORK_FIELDS,
+                  ...(hasPayments === undefined
+                    ? {}
+                    : { hasPayments: 1, totalPaid: 1, paymentCount: 1 }),
                 },
               },
             ],
-            as: 'completedMatch',
-          },
-        },
-        { $match: { completedMatch: { $size: 0 } } }, // Only works NOT in completed
-        // Attach payments summary via single lookup (avoids N+1)
-        {
-          $lookup: {
-            from: 'expenditures',
-            let: { workId: '$workId', house: '$house', lsTerm: '$lsTerm' },
-            pipeline: [
-              {
-                $match: {
-                  $expr: {
-                    $and: [
-                      { $eq: ['$workId', '$$workId'] },
-                      { $eq: ['$paymentStatus', 'Payment Success'] },
-                      { $eq: ['$house', '$$house'] },
-                      { $eq: [{ $ifNull: ['$lsTerm', null] }, { $ifNull: ['$$lsTerm', null] }] },
-                    ],
-                  },
-                },
-              },
+            stats: [
               {
                 $group: {
                   _id: null,
-                  totalPaid: { $sum: { $toDouble: { $ifNull: ['$expenditureAmount', 0] } } },
-                  paymentCount: { $sum: 1 },
+                  totalCount: { $sum: 1 },
+                  totalCost: { $sum: { $toDouble: { $ifNull: ['$recommendedAmount', 0] } } },
                 },
               },
             ],
-            as: 'payment_data',
+          },
+        },
+      ])
+      const rows = hasPayments === undefined ? await attachPayments(result.rows) : result.rows
+      works = rows.map(w => ({ ...w, status: 'recommended', date: w.recommendationDate }))
+      totalCount = result.stats[0]?.totalCount || 0
+      totalCost = result.stats[0]?.totalCost || 0
+    } else {
+      // status=all: one date-ordered list across both collections
+      const [result] = await WorksCompleted.aggregate([
+        { $match: completedMatch },
+        { $addFields: { status: 'completed', date: '$completedDate' } },
+        {
+          $unionWith: {
+            coll: WorksRecommended.collection.name,
+            pipeline: [
+              { $match: recommendedMatch },
+              ...paymentFilterStages,
+              {
+                $project: {
+                  ...RECOMMENDED_MP_WORK_FIELDS,
+                  ...(hasPayments === undefined
+                    ? {}
+                    : { hasPayments: 1, totalPaid: 1, paymentCount: 1 }),
+                },
+              },
+              { $addFields: { status: 'recommended', date: '$recommendationDate' } },
+            ],
           },
         },
         {
-          $project: {
-            mpName: 1,
-            constituency: 1,
-            house: 1,
-            lsTerm: 1,
-            workId: 1,
-            workDescription: 1,
-            workCategory: 1,
-            recommendationDate: 1,
-            recommendedAmount: 1,
-            state: 1,
-            ida: 1,
-            // Payment fields
-            hasPayments: { $gt: [{ $size: '$payment_data' }, 0] },
-            totalPaid: { $ifNull: [{ $arrayElemAt: ['$payment_data.totalPaid', 0] }, 0] },
-            paymentCount: { $ifNull: [{ $arrayElemAt: ['$payment_data.paymentCount', 0] }, 0] },
-          },
-        },
-        { $sort: { recommendationDate: -1 } },
-      ]
-
-      // If payment filter requested, apply it now and then paginate
-      if (has_payments !== undefined) {
-        const want = has_payments === 'true' || has_payments === '1'
-        recommendedWorksAggregation.push({ $match: { hasPayments: want } })
-      }
-
-      // Apply pagination depending on status
-      if (status === 'recommended') {
-        recommendedWorksAggregation.push({ $skip: skip }, { $limit: parseInt(limit, 10) })
-      } else {
-        // For 'all' status, limit recommended half-page (completed gets the other half with ceil)
-        recommendedWorksAggregation.push({ $limit: Math.floor(parseInt(limit, 10) / 2) })
-      }
-
-      const recommendedWorks = await WorksRecommended.aggregate(recommendedWorksAggregation)
-      // Compose works list with status/date unified
-      works = works.concat(
-        recommendedWorks.map(w => ({
-          ...w,
-          status: 'recommended',
-          date: w.recommendationDate,
-        }))
-      )
-
-      if (status === 'recommended') {
-        // Calculate correct total count and cost after deduplication
-        const statsAggregation = [
-          { $match: { ...worksQuery, ...categoryFilter } },
-          {
-            $lookup: {
-              from: 'works_completed',
-              let: { workId: '$workId' },
-              pipeline: [
-                {
-                  $match: {
-                    $expr: {
-                      $and: [
-                        { $eq: ['$workId', '$$workId'] },
-                        { $eq: ['$mpName', mpName] },
-                        { $eq: ['$constituency', mpConstituency] },
-                      ],
+          $facet: {
+            rows: [{ $sort: { date: -1, _id: -1 } }, { $skip: skip }, { $limit: limit }],
+            stats: [
+              {
+                $group: {
+                  _id: null,
+                  totalCount: { $sum: 1 },
+                  totalCost: {
+                    $sum: {
+                      $toDouble: {
+                        $cond: [
+                          { $eq: ['$status', 'completed'] },
+                          { $ifNull: ['$finalAmount', 0] },
+                          { $ifNull: ['$recommendedAmount', 0] },
+                        ],
+                      },
                     },
                   },
                 },
-              ],
-              as: 'completedMatch',
-            },
-          },
-          { $match: { completedMatch: { $size: 0 } } },
-          // Include payment filtering in stats if requested
-          ...(has_payments !== undefined
-            ? [
-                {
-                  $lookup: {
-                    from: 'expenditures',
-                    let: { workId: '$workId', house: '$house', lsTerm: '$lsTerm' },
-                    pipeline: [
-                      {
-                        $match: {
-                          $expr: {
-                            $and: [
-                              { $eq: ['$workId', '$$workId'] },
-                              { $eq: ['$paymentStatus', 'Payment Success'] },
-                              { $eq: ['$house', '$$house'] },
-                              {
-                                $eq: [
-                                  { $ifNull: ['$lsTerm', null] },
-                                  { $ifNull: ['$$lsTerm', null] },
-                                ],
-                              },
-                            ],
-                          },
-                        },
-                      },
-                    ],
-                    as: 'payment_data',
-                  },
-                },
-                { $addFields: { hasPayments: { $gt: [{ $size: '$payment_data' }, 0] } } },
-                { $match: { hasPayments: has_payments === 'true' || has_payments === '1' } },
-              ]
-            : []),
-          {
-            $group: {
-              _id: null,
-              totalCount: { $sum: 1 },
-              totalCost: { $sum: { $toDouble: { $ifNull: ['$recommendedAmount', 0] } } },
-            },
-          },
-        ]
-
-        const statsResult = await WorksRecommended.aggregate(statsAggregation)
-        const stats = statsResult[0] || { totalCount: 0, totalCost: 0 }
-
-        totalCount = stats.totalCount
-        totalCost = stats.totalCost
-      }
-    }
-
-    if (status === 'all') {
-      // Calculate proper total count for all works
-      const completedCountPromise = WorksCompleted.countDocuments({
-        ...worksQuery,
-        ...categoryFilter,
-      })
-      const recommendedCountPromise = WorksRecommended.aggregate([
-        { $match: { ...worksQuery, ...categoryFilter } },
-        {
-          $lookup: {
-            from: 'works_completed',
-            let: { workId: '$workId', house: '$house', lsTerm: '$lsTerm' },
-            pipeline: [
-              {
-                $match: {
-                  $expr: {
-                    $and: [
-                      { $eq: ['$workId', '$$workId'] },
-                      { $eq: ['$house', '$$house'] },
-                      { $eq: [{ $ifNull: ['$lsTerm', null] }, { $ifNull: ['$$lsTerm', null] }] },
-                    ],
-                  },
-                },
               },
             ],
-            as: 'completedMatch',
           },
         },
-        { $match: { completedMatch: { $size: 0 } } },
-        { $count: 'total' },
-      ]).then(r => r[0]?.total || 0)
-
-      const [completedCount, recommendedCount] = await Promise.all([
-        completedCountPromise,
-        recommendedCountPromise,
       ])
-      totalCount = completedCount + recommendedCount
-      // Sort combined works list by date and paginate
-      works = works
-        .sort((a, b) => new Date(b.date) - new Date(a.date))
-        .slice(skip, skip + parseInt(limit))
+      const recommendedRows = result.rows.filter(w => w.status === 'recommended')
+      const withPayments =
+        hasPayments === undefined ? await attachPayments(recommendedRows) : recommendedRows
+      const paymentsById = new Map(withPayments.map(w => [String(w._id), w]))
+      works = result.rows.map(w =>
+        w.status === 'recommended' ? paymentsById.get(String(w._id)) || w : w
+      )
+      totalCount = result.stats[0]?.totalCount || 0
+      totalCost = result.stats[0]?.totalCost || 0
     }
 
-    // Apply payment filtering if requested
-    if (has_payments !== undefined && status === 'recommended') {
-      const hasPaymentsBool = has_payments === 'true' || has_payments === '1'
-      const filteredWorks = works.filter(work =>
-        hasPaymentsBool ? work.hasPayments : !work.hasPayments
-      )
-
-      // Update counts and costs to reflect filtered results
-      totalCount = filteredWorks.length
-      totalCost = filteredWorks.reduce(
-        (sum, work) => sum + (work.recommendedAmount || work.estimated_cost || 0),
-        0
-      )
-
-      // Now apply pagination to the filtered results
-      const startIndex = skip
-      const endIndex = skip + parseInt(limit)
-      works = filteredWorks.slice(startIndex, endIndex)
-    }
-
+    const pages = Math.ceil(totalCount / limit)
     res.json({
       success: true,
       data: {
         works,
         pagination: {
-          page: parseInt(page, 10),
-          limit: parseInt(limit, 10),
+          page,
+          limit,
           total: totalCount,
           totalCount: totalCount,
-          pages: Math.ceil(totalCount / parseInt(limit, 10)),
-          currentPage: parseInt(page, 10),
-          hasNext: parseInt(page, 10) < Math.ceil(totalCount / parseInt(limit, 10)),
-          hasPrev: parseInt(page, 10) > 1,
+          pages,
+          currentPage: page,
+          hasNext: page < pages,
+          hasPrev: page > 1,
         },
         summary: {
           totalCost: totalCost,
@@ -1293,7 +1172,8 @@ const getYearWiseTrends = async (req, res, next) => {
     // Build MP query for filters
     let mpQuery = {}
     if (house) mpQuery.house = house
-    if (state) mpQuery.state = { $regex: escapeRegex(state), $options: 'i' }
+    const stateMatch = await buildStateMatch(state)
+    if (stateMatch !== undefined) mpQuery.state = stateMatch
 
     // Get filtered MPs
     const mps = await MP.find(mpQuery).select('_id name house').lean()

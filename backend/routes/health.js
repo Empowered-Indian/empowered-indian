@@ -1,8 +1,27 @@
 const express = require('express')
 const mongoose = require('mongoose')
+const v8 = require('v8')
 const router = express.Router()
 
 const isProduction = process.env.NODE_ENV === 'production'
+
+// Heap usage is measured against V8's hard limit (--max-old-space-size).
+// heapTotal is only what V8 has reserved so far, so heapUsed / heapTotal sits
+// near 80-90% on a perfectly healthy, mostly idle process.
+const MEMORY_WARNING_RATIO = 0.8
+const MEMORY_CRITICAL_RATIO = 0.9
+
+const getHeapUsage = () => {
+  const memUsage = process.memoryUsage()
+  const heapLimit = v8.getHeapStatistics().heap_size_limit
+  const ratio = heapLimit > 0 ? memUsage.heapUsed / heapLimit : 0
+  let status = 'healthy'
+  if (ratio >= MEMORY_CRITICAL_RATIO) status = 'critical'
+  else if (ratio >= MEMORY_WARNING_RATIO) status = 'warning'
+  return { memUsage, heapLimit, ratio, status }
+}
+
+const formatMemory = bytes => (bytes / 1024 / 1024).toFixed(2) + ' MB'
 
 // Get cache instance if it exists
 let cache
@@ -130,30 +149,28 @@ router.get('/ready', async (req, res) => {
 
   try {
     // Memory usage check
-    const memUsage = process.memoryUsage()
-    const formatMemory = bytes => (bytes / 1024 / 1024).toFixed(2) + ' MB'
+    const { memUsage, heapLimit, ratio, status } = getHeapUsage()
+    const memoryStatus = status === 'healthy' ? 'ok' : status
 
     if (isProduction) {
       // Only expose coarse status in production
-      const usageRatio = memUsage.heapTotal > 0 ? memUsage.heapUsed / memUsage.heapTotal : 0
-      let status = 'ok'
-      if (usageRatio > 0.9) status = 'critical'
-      else if (usageRatio > 0.75) status = 'warning'
-      checks.memory = { status }
+      checks.memory = { status: memoryStatus }
     } else {
       checks.memory = {
+        status: memoryStatus,
         rss: formatMemory(memUsage.rss),
         heapTotal: formatMemory(memUsage.heapTotal),
         heapUsed: formatMemory(memUsage.heapUsed),
+        heapLimit: formatMemory(heapLimit),
         external: formatMemory(memUsage.external),
-        heapUsagePercent: ((memUsage.heapUsed / memUsage.heapTotal) * 100).toFixed(2) + '%',
+        heapUsagePercent: (ratio * 100).toFixed(2) + '%',
       }
     }
 
-    // Alert if memory usage is too high
-    if (memUsage.heapUsed / memUsage.heapTotal > 0.9) {
+    // Only a heap close to V8's limit makes the instance not ready
+    if (status === 'critical') {
       isReady = false
-      errors.push('Memory usage critical (>90%)')
+      errors.push(`Memory usage critical (>=${MEMORY_CRITICAL_RATIO * 100}% of heap limit)`)
     }
   } catch (error) {
     checks.memory = isProduction ? { status: 'error' } : { status: 'error', error: error.message }
@@ -259,55 +276,49 @@ router.get('/', async (req, res) => {
     health.status = 'degraded'
   }
 
-  // Memory check with environment-aware thresholds
-  const memUsage = process.memoryUsage()
-  const heapUsagePercent = (memUsage.heapUsed / memUsage.heapTotal) * 100
+  // Memory check against the V8 heap limit
+  const { memUsage, heapLimit, ratio, status: memoryStatus } = getHeapUsage()
+  health.checks.memory = isProduction
+    ? { status: memoryStatus }
+    : {
+        status: memoryStatus,
+        usage: (ratio * 100).toFixed(2) + '%',
+        heapUsed: formatMemory(memUsage.heapUsed),
+        heapTotal: formatMemory(memUsage.heapTotal),
+        heapLimit: formatMemory(heapLimit),
+        thresholds: {
+          warning: MEMORY_WARNING_RATIO * 100 + '%',
+          critical: MEMORY_CRITICAL_RATIO * 100 + '%',
+        },
+      }
 
-  // Adjust thresholds based on environment
-  const isDevelopment = process.env.NODE_ENV !== 'production'
-  const warningThreshold = isDevelopment ? 85 : 80
-  const criticalThreshold = isDevelopment ? 95 : 90
-
-  health.checks.memory = {
-    status:
-      heapUsagePercent < warningThreshold
-        ? 'healthy'
-        : heapUsagePercent < criticalThreshold
-          ? 'warning'
-          : 'critical',
-    usage: heapUsagePercent.toFixed(2) + '%',
-    heapUsed: (memUsage.heapUsed / 1024 / 1024).toFixed(2) + ' MB',
-    heapTotal: (memUsage.heapTotal / 1024 / 1024).toFixed(2) + ' MB',
-    environment: isDevelopment ? 'development' : 'production',
-    thresholds: {
-      warning: warningThreshold + '%',
-      critical: criticalThreshold + '%',
-    },
-  }
-
-  if (heapUsagePercent > criticalThreshold) {
+  if (memoryStatus === 'critical') {
     health.status = 'degraded'
   }
 
-  // Cache check
+  // Cache check (counters only outside production)
   if (cache) {
     try {
       const stats = cache.getStats()
-      health.checks.cache = {
-        status: 'healthy',
-        keys: stats.keys,
-        hits: stats.hits,
-        misses: stats.misses,
-        hitRate:
-          stats.keys > 0
-            ? ((stats.hits / (stats.hits + stats.misses)) * 100).toFixed(2) + '%'
-            : 'N/A',
-      }
+      health.checks.cache = isProduction
+        ? { status: 'healthy' }
+        : {
+            status: 'healthy',
+            keys: stats.keys,
+            hits: stats.hits,
+            misses: stats.misses,
+            hitRate:
+              stats.hits + stats.misses > 0
+                ? ((stats.hits / (stats.hits + stats.misses)) * 100).toFixed(2) + '%'
+                : 'N/A',
+          }
     } catch (error) {
-      health.checks.cache = {
-        status: 'error',
-        error: error.message,
-      }
+      health.checks.cache = isProduction
+        ? { status: 'error' }
+        : {
+            status: 'error',
+            error: error.message,
+          }
     }
   }
 

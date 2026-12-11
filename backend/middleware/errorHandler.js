@@ -18,14 +18,18 @@ const errorHandler = (err, req, res, _next) => {
       url: req.url,
       ip: req.ip,
       userAgent: req.get('User-Agent'),
-      stack: process.env.NODE_ENV === 'development' ? err.stack : undefined,
+      stack: process.env.NODE_ENV === 'development' || statusCode >= 500 ? err.stack : undefined,
       timestamp: new Date().toISOString(),
     },
     correlationId
   )
 
+  // Never leak internal error details (database messages, stack hints) for
+  // server errors in production; they are in the log above.
+  const exposeMessage = statusCode < 500 || process.env.NODE_ENV !== 'production'
+
   res.status(statusCode).json({
-    error: err.message || 'Internal Server Error',
+    error: exposeMessage ? err.message || 'Internal Server Error' : 'Internal Server Error',
     status: statusCode,
     correlationId,
     ...(process.env.NODE_ENV === 'development' && { stack: err.stack }),

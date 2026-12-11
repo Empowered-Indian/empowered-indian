@@ -184,6 +184,32 @@ const parameterPollutionProtection = hpp({
 })
 
 /**
+ * Reject query parameters that are not plain strings.
+ *
+ * hpp collapses repeated parameters to their last value except for the
+ * whitelisted names above, and qs turns `a[b]=c` into objects. No endpoint
+ * accepts list or object query values, and string helpers such as escapeRegex
+ * turn them into an empty pattern that matches everything (for example
+ * `?state=Kerala&state=Goa`), so answer 400 instead.
+ */
+const rejectNonScalarQuery = (req, res, next) => {
+  const query = req.query && typeof req.query === 'object' ? req.query : {}
+  const invalid = Object.keys(query).filter(name => {
+    const value = query[name]
+    return value !== undefined && typeof value !== 'string'
+  })
+  if (invalid.length > 0) {
+    return res.status(400).json({
+      success: false,
+      error: `Query parameters must be single values: ${invalid
+        .map(name => name.replace(/[^a-zA-Z0-9_-]/g, ''))
+        .join(', ')}`,
+    })
+  }
+  next()
+}
+
+/**
  * Security logging middleware
  * Logs suspicious activities
  */
@@ -269,6 +295,7 @@ module.exports = {
   moderateSanitization,
   noSQLInjectionProtection,
   parameterPollutionProtection,
+  rejectNonScalarQuery,
   securityLogger,
   securityStack,
   contentSecurityStack,

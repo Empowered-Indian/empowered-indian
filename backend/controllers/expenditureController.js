@@ -2,6 +2,17 @@ const { Expenditure } = require('../models')
 const { getLsTermSelection } = require('../utils/lsTerm')
 const { ObjectId } = require('mongodb')
 const { escapeRegex, validatePagination } = require('../utils/validators')
+const { buildStateMatch } = require('../utils/stateFilter')
+
+// Client sort keys -> projected fields ('amount' sorts the normalized amount)
+const EXPENDITURE_SORT_FIELDS = {
+  amount: 'amountNorm',
+  amountNorm: 'amountNorm',
+  year: 'year',
+  date: 'date',
+  category: 'category',
+  description: 'description',
+}
 
 // GET /api/expenditures - Expenditure list with filters
 const getExpenditures = async (req, res, next) => {
@@ -30,7 +41,8 @@ const getExpenditures = async (req, res, next) => {
       // Support both string and ObjectId storage of mp_id
       andClauses.push({ $or: [{ mp_id: mp_id }, { mp_id: new ObjectId(mp_id) }] })
     }
-    if (state) plainMatch.state = new RegExp(escapeRegex(state), 'i')
+    const stateMatch = await buildStateMatch(state)
+    if (stateMatch !== undefined) plainMatch.state = stateMatch
     // Defer year filter to after projection so it works for both expenditureDate/date fields
     const yearVal = year ? parseInt(year) : null
     if (category) plainMatch.category = new RegExp(escapeRegex(category), 'i')
@@ -89,12 +101,17 @@ const getExpenditures = async (req, res, next) => {
       }
     }
 
-    // Sort configuration
+    // Sort configuration: only fields produced by the projection below
     const requestedSortField = sort.startsWith('-') ? sort.substring(1) : sort
     const requestedSortDir = sort.startsWith('-') ? -1 : 1
-    // Map sort by 'amount' to normalized field 'amountNorm'
-    const sortField = requestedSortField === 'amount' ? 'amountNorm' : requestedSortField
-    const sortConfig = { [sortField]: requestedSortDir }
+    const sortField = EXPENDITURE_SORT_FIELDS[requestedSortField]
+    if (!sortField) {
+      return res.status(400).json({
+        success: false,
+        error: `Invalid sort field. Allowed: ${Object.keys(EXPENDITURE_SORT_FIELDS).join(', ')}`,
+      })
+    }
+    const sortConfig = { [sortField]: requestedSortDir, _id: requestedSortDir }
 
     // Consolidate plain and AND clauses
     if (Object.keys(plainMatch).length > 0) andClauses.push(plainMatch)

@@ -1,3 +1,4 @@
+const v8 = require('v8')
 const NodeCache = require('node-cache')
 const { secureLogger } = require('../utils/logger')
 const { Metadata } = require('../models')
@@ -12,11 +13,10 @@ const cache = new NodeCache({
   errorOnMissing: false, // Don't throw errors on cache misses
 })
 
-// Memory monitoring and cleanup
-const MAX_MEMORY_MB = process.env.CACHE_MAX_MEMORY_MB
-  ? parseInt(process.env.CACHE_MAX_MEMORY_MB)
-  : 100
-const CLEANUP_THRESHOLD = 0.8 // Start cleanup at 80% of max memory
+// Memory monitoring and cleanup: start evicting when the V8 heap is 80% of its
+// limit (set by --max-old-space-size), not at a fixed size.
+const HEAP_LIMIT_MB = v8.getHeapStatistics().heap_size_limit / 1024 / 1024
+const CLEANUP_THRESHOLD = 0.8
 const DATA_VERSION_REFRESH_MS = 30 * 1000
 const DATA_VERSION_TIMEOUT_MS = 500
 let dataVersion = 'no-sync-metadata'
@@ -76,7 +76,7 @@ const getMemoryUsage = () => {
 const performMemoryCleanup = req => {
   const stats = getMemoryUsage()
 
-  if (stats.memoryUsageMB > MAX_MEMORY_MB * CLEANUP_THRESHOLD) {
+  if (stats.memoryUsageMB > HEAP_LIMIT_MB * CLEANUP_THRESHOLD) {
     const keys = cache.keys()
     const keysToDelete = Math.floor(keys.length * 0.3) // Clear 30% when memory is high
 
@@ -86,7 +86,7 @@ const performMemoryCleanup = req => {
         category: 'cache',
         type: 'memory_cleanup',
         memoryUsageMB: stats.memoryUsageMB,
-        maxMemoryMB: MAX_MEMORY_MB,
+        heapLimitMB: Math.round(HEAP_LIMIT_MB),
         totalKeys: keys.length,
         keysToDelete,
       },
@@ -106,6 +106,34 @@ const performMemoryCleanup = req => {
   return false
 }
 
+/**
+ * Cache key from the route path plus the query parameters in sorted order,
+ * read from req.query after validation, so `?a=1&b=2` and `?b=2&a=1` (or a
+ * value spelled differently but validated to the same thing) share one entry.
+ */
+const buildCacheKey = (req, dataVersion) => {
+  const path = `${req.baseUrl || ''}${req.path || ''}`
+  const query = req.query && typeof req.query === 'object' ? req.query : {}
+  const normalizedQuery = Object.keys(query)
+    .filter(name => query[name] !== undefined)
+    .sort()
+    .map(name => `${encodeURIComponent(name)}=${encodeURIComponent(JSON.stringify(query[name]))}`)
+    .join('&')
+  const baseKey = `${dataVersion}:${req.method}:${path}?${normalizedQuery}`
+  return req.user?.id ? `user:${req.user.id}:${baseKey}` : baseKey
+}
+
+// Identical requests that miss the cache at the same time share one
+// computation: the first one runs the handler, the rest wait for its result.
+const inFlight = new Map()
+
+const sendCached = (res, data) =>
+  res.json({
+    ...data,
+    cached: true,
+    cache_timestamp: new Date().toISOString(),
+  })
+
 // Cache middleware factory
 const cacheMiddleware = (duration = 24 * 60 * 60) => {
   return async (req, res, next) => {
@@ -114,10 +142,8 @@ const cacheMiddleware = (duration = 24 * 60 * 60) => {
       return next()
     }
 
-    // Create cache key from method + URL; add per-user scope when authenticated
     const currentDataVersion = await getDataVersion()
-    const baseKey = `${currentDataVersion}:${req.method}:${req.originalUrl || req.url}`
-    const key = req.user?.id ? `user:${req.user.id}:${baseKey}` : baseKey
+    const key = buildCacheKey(req, currentDataVersion)
 
     try {
       const cachedResponse = cache.get(key)
@@ -133,12 +159,31 @@ const cacheMiddleware = (duration = 24 * 60 * 60) => {
           },
           req.correlationId
         )
-        return res.json({
-          ...cachedResponse,
-          cached: true,
-          cache_timestamp: new Date().toISOString(),
-        })
+        return sendCached(res, cachedResponse)
       }
+
+      const pending = inFlight.get(key)
+      if (pending) {
+        const sharedData = await pending
+        if (sharedData) return sendCached(res, sharedData)
+        // The first request did not produce a cacheable response; run our own.
+        return next()
+      }
+
+      // This request computes the response; others with the same key wait.
+      let resolveShared
+      const shared = new Promise(resolve => {
+        resolveShared = resolve
+      })
+      inFlight.set(key, shared)
+      const settle = data => {
+        if (inFlight.get(key) === shared) inFlight.delete(key)
+        resolveShared(data)
+      }
+      // Release waiters even if the handler never calls res.json (stream, error
+      // page, client abort).
+      res.once('close', () => settle(null))
+      res.once('finish', () => settle(null))
 
       // Store original res.json
       const originalJson = res.json
@@ -149,8 +194,11 @@ const cacheMiddleware = (duration = 24 * 60 * 60) => {
 
         // Override res.json to cache the response
         res.json = function (data) {
+          const cacheable = res.statusCode === 200 && data?.success !== false
+          settle(cacheable ? data : null)
+
           // Only cache successful responses once
-          if (res.statusCode === 200 && data.success !== false && !res._responseCached) {
+          if (cacheable && !res._responseCached) {
             res._responseCached = true
 
             // Check memory usage before caching
@@ -261,6 +309,7 @@ const invalidateCache = pattern => {
 
 module.exports = {
   cache,
+  buildCacheKey,
   cacheMiddleware,
   invalidateCache,
   getMemoryUsage,

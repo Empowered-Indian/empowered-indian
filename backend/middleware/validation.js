@@ -3,6 +3,20 @@ const { sanitizeInputs } = require('./sanitization')
 const { validationResult } = require('express-validator')
 const { secureLogger } = require('../utils/logger')
 
+// Free-text search: Unicode letters/marks/numbers (so Hindi and other Indian
+// scripts work) plus common punctuation. Controllers still escape the value
+// before using it in a regex.
+const SEARCH_PATTERN = /^[\p{L}\p{M}\p{N}\s.,'’&()/:#_-]*$/u
+
+// The upper bound is read from the validation context so it follows the
+// calendar instead of being frozen at process start.
+const yearSchema = () =>
+  Joi.number()
+    .integer()
+    .min(2014)
+    .max(Joi.ref('$currentYear'))
+    .messages({ 'number.max': '{{#label}} must not be later than the current year' })
+
 // Enhanced validation schemas with security constraints
 const schemas = {
   pagination: Joi.object({
@@ -34,10 +48,7 @@ const schemas = {
     ),
     min_utilization: Joi.number().min(0).max(100),
     max_utilization: Joi.number().min(0).max(100).greater(Joi.ref('min_utilization')),
-    search: Joi.string()
-      .trim()
-      .max(100)
-      .pattern(/^[a-zA-Z0-9\s.-]+$/),
+    search: Joi.string().trim().max(100).pattern(SEARCH_PATTERN),
   }),
 
   expenditureFilters: Joi.object({
@@ -46,7 +57,7 @@ const schemas = {
       .trim()
       .max(100)
       .pattern(/^[a-zA-Z\s-]+$/),
-    year: Joi.number().integer().min(2014).max(new Date().getFullYear()),
+    year: yearSchema(),
     min_amount: Joi.number().min(0),
     max_amount: Joi.number().min(0),
     category: Joi.string()
@@ -78,14 +89,11 @@ const schemas = {
       .trim()
       .max(50)
       .pattern(/^[a-zA-Z0-9\s_-]+$/),
-    year: Joi.number().integer().min(2014).max(new Date().getFullYear()),
+    year: yearSchema(),
     status: Joi.string().valid('Completed', 'In Progress', 'Not Started'),
     min_cost: Joi.number().min(0),
     max_cost: Joi.number().min(0),
-    search: Joi.string()
-      .trim()
-      .max(200)
-      .pattern(/^[a-zA-Z0-9\s._-]+$/),
+    search: Joi.string().trim().max(200).pattern(SEARCH_PATTERN),
     latitude: Joi.number().min(-90).max(90),
     longitude: Joi.number().min(-180).max(180),
     radius_km: Joi.number().min(0).max(1000),
@@ -111,21 +119,16 @@ const schemas = {
       .max(50)
       .pattern(/^[a-zA-Z0-9\s_-]+$/)
       .allow(''),
-    year: Joi.number().integer().min(2014).max(new Date().getFullYear()),
+    year: yearSchema(),
     status: Joi.string().valid('Completed', 'In Progress', 'Not Started'),
     min_cost: Joi.alternatives().try(Joi.number().min(0), Joi.string().allow('')),
     max_cost: Joi.alternatives().try(Joi.number().min(0), Joi.string().allow('')),
-    search: Joi.string()
-      .trim()
-      .max(200)
-      .pattern(/^[a-zA-Z0-9\s._-]*$/)
-      .allow(''),
+    search: Joi.string().trim().max(200).pattern(SEARCH_PATTERN).allow(''),
     latitude: Joi.number().min(-90).max(90),
     longitude: Joi.number().min(-180).max(180),
     radius_km: Joi.number().min(0).max(1000),
-    has_payments: Joi.alternatives()
-      .try(Joi.boolean(), Joi.string().valid('true', 'false', '1', '0'))
-      .optional(),
+    // Always a real boolean after validation ('true'/'1' -> true, 'false'/'0' -> false)
+    has_payments: Joi.boolean().truthy('1').falsy('0').empty('').optional(),
   }),
 
   // Explicit combined schema so we don't inherit pagination defaults that don't apply here
@@ -140,7 +143,7 @@ const schemas = {
       .trim()
       .max(100)
       .pattern(/^[a-zA-Z\s-]+$/),
-    year: Joi.number().integer().min(2014).max(new Date().getFullYear()),
+    year: yearSchema(),
     min_amount: Joi.number().min(0),
     max_amount: Joi.number().min(0),
     category: Joi.string()
@@ -154,8 +157,8 @@ const schemas = {
   }),
 
   analyticsFilters: Joi.object({
-    start_year: Joi.number().integer().min(2014).max(new Date().getFullYear()),
-    end_year: Joi.number().integer().min(2014).max(new Date().getFullYear()),
+    start_year: yearSchema(),
+    end_year: yearSchema(),
     state: Joi.string()
       .trim()
       .max(100)
@@ -246,6 +249,7 @@ const validate = (schemaName, options = {}) => {
         abortEarly: false,
         allowUnknown: true,
         stripUnknown: true,
+        context: { currentYear: new Date().getFullYear() },
       }
     )
 
@@ -371,6 +375,7 @@ const securitySchemas = {
 }
 
 module.exports = {
+  SEARCH_PATTERN,
   schemas,
   validate,
   handleValidationErrors,

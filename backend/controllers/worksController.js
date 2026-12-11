@@ -2,252 +2,198 @@ const { WorksCompleted, WorksRecommended, MP, Expenditure } = require('../models
 const { getLsTermSelection } = require('../utils/lsTerm')
 const { ObjectId } = require('mongodb')
 const { escapeRegex, validatePagination } = require('../utils/validators')
+const { buildStateMatch, getKnownStates } = require('../utils/stateFilter')
+const {
+  parseBooleanParam,
+  buildYearRange,
+  buildCostRange,
+  buildSearchFilter,
+  resolveSort,
+  allowedSortList,
+  COMPLETED_SORT_FIELDS,
+  RECOMMENDED_SORT_FIELDS,
+  paymentLookupStages,
+  attachPayments,
+} = require('../utils/worksQuery')
+
+const AGGREGATION_DEADLINE_MS = 15000
+const SUMMARY_DEADLINE_MS = 5000
+
+const isTimeout = error => error?.code === 50 || error?.codeName === 'MaxTimeMSExpired'
+
+const badRequest = (res, error) => res.status(400).json({ success: false, error })
+
+/**
+ * House / Lok Sabha term gate shared by the works endpoints. Without an
+ * explicit house, Rajya Sabha works are combined with the selected (default)
+ * Lok Sabha term, the same default the summary endpoints use.
+ */
+const buildHouseGate = req => {
+  const lsSel = getLsTermSelection(req)
+  const lsTerm = lsSel === 'both' ? { $in: [17, 18] } : parseInt(lsSel, 10)
+  const house = req.query.house
+  if (house === 'Lok Sabha') return { house: 'Lok Sabha', lsTerm }
+  if (house === 'Rajya Sabha') return { house: 'Rajya Sabha' }
+  return { $or: [{ house: 'Rajya Sabha' }, { house: 'Lok Sabha', lsTerm }] }
+}
+
+/**
+ * Build the $match for the completed / recommended works listings from the
+ * request filters. All filters are expressed on stored fields so they run
+ * before sorting and paging. Returns { match } or { error } for bad input.
+ */
+const buildWorksMatch = async (req, { amountField, dateField }) => {
+  const { mp_id, state, constituency, district, category, year, min_cost, max_cost, search } =
+    req.query
+  const conditions = [buildHouseGate(req)]
+
+  if (mp_id) {
+    try {
+      const mp = await MP.findById(mp_id)
+      if (mp) conditions.push({ mpName: mp.name })
+    } catch {
+      // Not a valid ObjectId: treat it as an MP name
+      conditions.push({ mpName: mp_id })
+    }
+  }
+
+  const stateMatch = await buildStateMatch(state)
+  if (stateMatch !== undefined) conditions.push({ state: stateMatch })
+
+  const cTrim = typeof constituency === 'string' ? constituency.trim() : ''
+  const dTrim = typeof district === 'string' ? district.trim() : ''
+  if (cTrim && dTrim && cTrim.toLowerCase() !== dTrim.toLowerCase()) {
+    conditions.push({ constituency: { $in: [cTrim, dTrim] } })
+  } else if (cTrim || dTrim) {
+    // district maps to constituency
+    conditions.push({ constituency: cTrim || dTrim })
+  }
+
+  if (typeof category === 'string' && category.trim()) {
+    conditions.push({ workCategory: new RegExp(escapeRegex(category.trim()), 'i') })
+  }
+
+  const yearRange = buildYearRange(year)
+  if (yearRange === null) return { error: 'Invalid year' }
+  if (yearRange) conditions.push({ [dateField]: yearRange })
+
+  const costRange = buildCostRange(min_cost, max_cost)
+  if (costRange === null) return { error: 'min_cost and max_cost must be non-negative numbers' }
+  if (costRange) conditions.push({ [amountField]: costRange })
+
+  const searchFilter = buildSearchFilter(search)
+  if (searchFilter) conditions.push(searchFilter)
+
+  return { match: { $and: conditions } }
+}
+
+const echoFilters = query => {
+  const { mp_id, state, constituency, district, category, year, min_cost, max_cost, search } = query
+  return { mp_id, state, constituency, district, category, year, min_cost, max_cost, search }
+}
+
+const buildPagination = (page, limit, totalCount) => ({
+  currentPage: page,
+  totalPages: Math.ceil(totalCount / limit),
+  totalCount,
+  hasNext: page * limit < totalCount,
+  hasPrev: page > 1,
+})
+
+const COMPLETED_PROJECTION = {
+  // Backward-compatible mapping to support old/new field names
+  work_id: { $ifNull: ['$workId', '$work_id'] },
+  work_description: { $ifNull: ['$workDescription', '$work_description'] },
+  work_description_hi: { $ifNull: ['$workDescription', '$work_description'] },
+  category: { $ifNull: ['$workCategory', '$category'] },
+  category_hi: { $ifNull: ['$workCategory', '$category'] },
+  cost: { $toDouble: { $ifNull: ['$finalAmount', '$cost'] } },
+  completion_date: { $ifNull: ['$completedDate', '$completion_date'] },
+  completion_year: {
+    $cond: [
+      { $ne: ['$completedDate', null] },
+      { $year: '$completedDate' },
+      {
+        $cond: [
+          {
+            $and: [
+              { $ne: ['$completion_date', null] },
+              { $eq: [{ $type: '$completion_date' }, 'date'] },
+            ],
+          },
+          { $year: '$completion_date' },
+          null,
+        ],
+      },
+    ],
+  },
+  location: { $ifNull: ['$ida', '$location'] },
+  location_hi: { $ifNull: ['$ida', '$location'] },
+  district: { $ifNull: ['$constituency', '$district'] },
+  district_hi: { $ifNull: ['$constituency', '$district'] },
+  state: 1,
+  state_hi: '$state',
+  beneficiaries: { $toDouble: { $ifNull: ['$beneficiaries', 0] } },
+  mp_details: {
+    name: '$mpName',
+    name_hi: '$mpName',
+    constituency: '$constituency',
+    party: '$house',
+  },
+}
 
 // GET /api/works/completed - Completed works with filters
 const getCompletedWorks = async (req, res, next) => {
   try {
-    const {
-      page = 1,
-      limit = 20,
-      sort = '-completedDate',
-      mp_id,
-      state,
-      constituency,
-      district,
-      category,
-      year,
-      min_cost,
-      max_cost,
-      search,
-    } = req.query
-
-    // Sanitize pagination
+    const { page = 1, limit = 20, sort } = req.query
     const { page: safePage, limit: safeLimit, skip } = validatePagination(page, limit)
 
-    // Build match conditions
-    const matchConditions = {}
-
-    if (mp_id) {
-      // Find MP by ID first to get the actual MP name
-      try {
-        const mp = await MP.findById(mp_id)
-        if (mp) {
-          matchConditions.mpName = mp.name
-        }
-      } catch {
-        // If mp_id is not a valid ObjectId, treat it as mpName directly
-        matchConditions.mpName = mp_id
-      }
-    }
-    if (state && state.trim()) matchConditions.state = new RegExp(escapeRegex(state.trim()), 'i')
-    {
-      const cTrim = constituency && constituency.trim()
-      const dTrim = district && district.trim()
-      if (cTrim && dTrim) {
-        if (cTrim.toLowerCase() === dTrim.toLowerCase()) {
-          matchConditions.constituency = cTrim
-        } else {
-          matchConditions.constituency = { $in: [cTrim, dTrim] }
-        }
-      } else if (cTrim) {
-        matchConditions.constituency = cTrim
-      } else if (dTrim) {
-        matchConditions.constituency = dTrim // district maps to constituency
-      }
-    }
-    if (category && category.trim())
-      matchConditions.workCategory = new RegExp(escapeRegex(category), 'i')
-    // Year filter applied post-projection to support both completedDate and completion_date
-
-    // Cost range filter
-    if (
-      (min_cost !== undefined && min_cost !== '') ||
-      (max_cost !== undefined && max_cost !== '')
-    ) {
-      const costFilter = {}
-      if (min_cost !== undefined && min_cost !== '') costFilter.$gte = parseFloat(min_cost)
-      if (max_cost !== undefined && max_cost !== '') costFilter.$lte = parseFloat(max_cost)
-      matchConditions.finalAmount = costFilter
+    const sortConfig = resolveSort(sort, COMPLETED_SORT_FIELDS, '-completedDate')
+    if (!sortConfig) {
+      return badRequest(
+        res,
+        `Invalid sort field. Allowed: ${allowedSortList(COMPLETED_SORT_FIELDS)}`
+      )
     }
 
-    // Search in work description - combine with existing conditions using $and
-    if (search && search.trim()) {
-      const searchConditions = {
-        $or: [
-          { workDescription: new RegExp(escapeRegex(search), 'i') },
-          { ida: new RegExp(escapeRegex(search), 'i') },
-        ],
-      }
+    const { match, error } = await buildWorksMatch(req, {
+      amountField: 'finalAmount',
+      dateField: 'completedDate',
+    })
+    if (error) return badRequest(res, error)
 
-      // If there are already conditions, combine them with $and
-      if (Object.keys(matchConditions).length > 0) {
-        const existingConditions = { ...matchConditions }
-        // Clear matchConditions and rebuild with $and
-        Object.keys(matchConditions).forEach(key => delete matchConditions[key])
-        matchConditions.$and = [existingConditions, searchConditions]
-      } else {
-        // If no other conditions, just use the search conditions
-        matchConditions.$or = searchConditions.$or
-      }
-    }
-
-    // Apply term/house selection intelligently
-    const lsSelC = getLsTermSelection(req)
-    const reqHouseC = req.query.house
-    const lsGateC =
-      reqHouseC === 'Lok Sabha'
-        ? {
-            house: 'Lok Sabha',
-            lsTerm: lsSelC === 'both' ? { $in: [17, 18] } : parseInt(lsSelC, 10),
-          }
-        : reqHouseC === 'Rajya Sabha'
-          ? { house: 'Rajya Sabha' }
-          : {
-              $or: [
-                { house: 'Rajya Sabha' },
-                {
-                  house: 'Lok Sabha',
-                  lsTerm: lsSelC === 'both' ? { $in: [17, 18] } : parseInt(lsSelC, 10),
-                },
-              ],
-            }
-
-    // Apply Lok Sabha term selection (default 18) for mixed-house queries
-    const lsSelR = getLsTermSelection(req)
-    const _lsGateR = {
-      $or: [
-        { house: 'Rajya Sabha' },
+    const [completedWorks, totalCount, summaryArr] = await Promise.all([
+      WorksCompleted.aggregate([
+        { $match: match },
+        { $sort: sortConfig },
+        { $skip: skip },
+        { $limit: safeLimit },
+        { $project: COMPLETED_PROJECTION },
+      ]).option({ maxTimeMS: AGGREGATION_DEADLINE_MS }),
+      WorksCompleted.countDocuments(match).maxTimeMS(AGGREGATION_DEADLINE_MS),
+      WorksCompleted.aggregate([
+        { $match: match },
         {
-          house: 'Lok Sabha',
-          lsTerm: lsSelR === 'both' ? { $in: [17, 18] } : parseInt(lsSelR, 10),
-        },
-      ],
-    }
-
-    // Sort configuration
-    const sortConfig = {}
-    if (sort.startsWith('-')) {
-      sortConfig[sort.substring(1)] = -1
-    } else {
-      sortConfig[sort] = 1
-    }
-
-    const pipeline = [
-      { $match: { $and: [matchConditions, lsGateC] } },
-      {
-        $project: {
-          // Backward-compatible mapping to support old/new field names
-          work_id: { $ifNull: ['$workId', '$work_id'] },
-          work_description: { $ifNull: ['$workDescription', '$work_description'] },
-          work_description_hi: { $ifNull: ['$workDescription', '$work_description'] },
-          category: { $ifNull: ['$workCategory', '$category'] },
-          category_hi: { $ifNull: ['$workCategory', '$category'] },
-          cost: { $toDouble: { $ifNull: ['$finalAmount', '$cost'] } },
-          completion_date: { $ifNull: ['$completedDate', '$completion_date'] },
-          completion_year: {
-            $cond: [
-              { $ne: ['$completedDate', null] },
-              { $year: '$completedDate' },
-              {
-                $cond: [
-                  {
-                    $and: [
-                      { $ne: ['$completion_date', null] },
-                      { $eq: [{ $type: '$completion_date' }, 'date'] },
-                    ],
-                  },
-                  { $year: '$completion_date' },
-                  null,
-                ],
-              },
-            ],
-          },
-          location: { $ifNull: ['$ida', '$location'] },
-          location_hi: { $ifNull: ['$ida', '$location'] },
-          district: { $ifNull: ['$constituency', '$district'] },
-          district_hi: { $ifNull: ['$constituency', '$district'] },
-          state: 1,
-          state_hi: '$state',
-          beneficiaries: { $toDouble: { $ifNull: ['$beneficiaries', 0] } },
-          mp_details: {
-            name: '$mpName',
-            name_hi: '$mpName',
-            constituency: '$constituency',
-            party: '$house',
+          $group: {
+            _id: null,
+            totalCost: { $sum: { $toDouble: { $ifNull: ['$finalAmount', '$cost'] } } },
+            avgCost: { $avg: { $toDouble: { $ifNull: ['$finalAmount', '$cost'] } } },
+            totalWorks: { $sum: 1 },
+            uniqueCategories: { $addToSet: { $ifNull: ['$workCategory', '$category'] } },
+            uniqueDistricts: { $addToSet: { $ifNull: ['$constituency', '$district'] } },
+            totalBeneficiaries: { $sum: { $toDouble: { $ifNull: ['$beneficiaries', 0] } } },
+            avgBeneficiaries: { $avg: { $toDouble: { $ifNull: ['$beneficiaries', 0] } } },
           },
         },
-      },
-      // Apply year filter post-projection so it works whether date is in completedDate or completion_date
-      ...(year ? [{ $match: { completion_year: parseInt(year) } }] : []),
-      { $sort: sortConfig },
-      { $skip: skip },
-      { $limit: safeLimit },
-    ]
-
-    const completedWorks = await WorksCompleted.aggregate(pipeline)
-    // Mirror year filtering in count to keep totals in sync
-    const countAgg = await WorksCompleted.aggregate([
-      { $match: { $and: [matchConditions, lsGateC] } },
-      {
-        $project: {
-          completion_year: {
-            $year: { $ifNull: ['$completedDate', { $toDate: '$completion_date' }] },
-          },
-        },
-      },
-      ...(year ? [{ $match: { completion_year: parseInt(year) } }] : []),
-      { $count: 'total' },
+      ]).option({ maxTimeMS: AGGREGATION_DEADLINE_MS }),
     ])
-    const totalCount = countAgg[0]?.total || 0
-
-    // Get summary statistics
-    const summaryPipeline = [
-      { $match: { $and: [matchConditions, lsGateC] } },
-      {
-        $project: {
-          cost: { $toDouble: { $ifNull: ['$finalAmount', '$cost'] } },
-          category: { $ifNull: ['$workCategory', '$category'] },
-          constituency: { $ifNull: ['$constituency', '$district'] },
-          beneficiaries: { $toDouble: { $ifNull: ['$beneficiaries', 0] } },
-          completedDate: { $ifNull: ['$completedDate', '$completion_date'] },
-        },
-      },
-      ...(year
-        ? [
-            {
-              $match: {
-                $expr: { $eq: [{ $year: { $toDate: '$completedDate' } }, parseInt(year)] },
-              },
-            },
-          ]
-        : []),
-      {
-        $group: {
-          _id: null,
-          totalCost: { $sum: '$cost' },
-          avgCost: { $avg: '$cost' },
-          totalWorks: { $sum: 1 },
-          uniqueCategories: { $addToSet: '$category' },
-          uniqueDistricts: { $addToSet: '$constituency' },
-          totalBeneficiaries: { $sum: '$beneficiaries' },
-          avgBeneficiaries: { $avg: '$beneficiaries' },
-        },
-      },
-    ]
-
-    const [summary] = await WorksCompleted.aggregate(summaryPipeline)
+    const [summary] = summaryArr
 
     res.json({
       success: true,
       data: {
         completedWorks,
-        pagination: {
-          currentPage: safePage,
-          totalPages: Math.ceil(totalCount / safeLimit),
-          totalCount,
-          hasNext: safePage * safeLimit < totalCount,
-          hasPrev: safePage > 1,
-        },
+        pagination: buildPagination(safePage, safeLimit, totalCount),
         summary: summary || {
           totalCost: 0,
           avgCost: 0,
@@ -256,176 +202,129 @@ const getCompletedWorks = async (req, res, next) => {
           uniqueDistricts: [],
           totalBeneficiaries: 0,
         },
-        filters: {
-          mp_id,
-          state,
-          constituency,
-          district,
-          category,
-          year,
-          min_cost,
-          max_cost,
-          search,
-        },
+        filters: echoFilters(req.query),
         lastUpdated: new Date().toISOString(),
       },
     })
   } catch (error) {
+    if (isTimeout(error)) {
+      return res.status(503).json({
+        success: false,
+        error: 'This works query is too broad. Add a state, constituency, MP, or category filter.',
+      })
+    }
     next(error)
   }
 }
 
-// GET /api/works/recommended - Recommended works with filters
-const getRecommendedWorks = async (req, res, next) => {
-  const aggregationDeadlineMs = 15000
-  try {
-    const {
-      page = 1,
-      limit = 20,
-      sort = '-recommendationDate',
-      mp_id,
-      state,
-      constituency,
-      district,
-      category,
-      year,
-      status,
-      min_cost,
-      max_cost,
-      search,
-      has_payments,
-    } = req.query
+const RECOMMENDED_PROJECTION = {
+  house: 1,
+  lsTerm: 1,
+  work_description: { $ifNull: ['$workDescription', '$work_description'] },
+  work_description_hi: { $ifNull: ['$workDescription', '$work_description'] },
+  category: { $ifNull: ['$workCategory', '$category'] },
+  category_hi: { $ifNull: ['$workCategory', '$category'] },
+  estimated_cost: { $toDouble: { $ifNull: ['$recommendedAmount', '$estimated_cost'] } },
+  recommended_date: { $ifNull: ['$recommendationDate', '$recommended_date'] },
+  recommended_year: {
+    $year: { $ifNull: ['$recommendationDate', { $toDate: '$recommended_date' }] },
+  },
+  status: { $ifNull: ['$status', 'Recommended'] },
+  status_hi: { $ifNull: ['$status', 'Recommended'] },
+  location: { $ifNull: ['$ida', '$location'] },
+  location_hi: { $ifNull: ['$ida', '$location'] },
+  district: { $ifNull: ['$constituency', '$district'] },
+  district_hi: { $ifNull: ['$constituency', '$district'] },
+  state: 1,
+  state_hi: '$state',
+  expected_beneficiaries: { $toDouble: { $ifNull: ['$expected_beneficiaries', 0] } },
+  priority: 1,
+  mp_details: {
+    name: '$mpName',
+    name_hi: '$mpName',
+    constituency: '$constituency',
+    party: '$house',
+  },
+  workId: 1,
+}
 
-    // Sanitize pagination
-    const { page: safePage, limit: safeLimit, skip } = validatePagination(page, limit)
-
-    // Build match conditions
-    const matchConditions = {}
-
-    if (mp_id) {
-      // Find MP by ID first to get the actual MP name
-      try {
-        const mp = await MP.findById(mp_id)
-        if (mp) {
-          matchConditions.mpName = mp.name
-        }
-      } catch {
-        // If mp_id is not a valid ObjectId, treat it as mpName directly
-        matchConditions.mpName = mp_id
-      }
-    }
-    if (state && state.trim()) matchConditions.state = new RegExp(escapeRegex(state.trim()), 'i')
-    if (constituency && constituency.trim()) {
-      // Handle constituency filtering with proper state context
-      matchConditions.constituency = constituency.trim()
-      // If both state and constituency are provided, ensure they match together
-      // This helps disambiguate constituencies with same names in different states
-    } else if (district && district.trim()) {
-      matchConditions.constituency = district.trim() // district maps to constituency
-    }
-    if (category && category.trim())
-      matchConditions.workCategory = new RegExp(escapeRegex(category.trim()), 'i')
-    // Year will be filtered after projection to support date-based documents
-    if (status && status.trim()) matchConditions.status = status
-
-    // Cost range filter
-    if (
-      (min_cost !== undefined && min_cost !== '') ||
-      (max_cost !== undefined && max_cost !== '')
-    ) {
-      const costFilter = {}
-      if (min_cost !== undefined && min_cost !== '') costFilter.$gte = parseFloat(min_cost)
-      if (max_cost !== undefined && max_cost !== '') costFilter.$lte = parseFloat(max_cost)
-      matchConditions.recommendedAmount = costFilter
-    }
-
-    // Search in work description - combine with existing conditions using $and
-    if (search && search.trim()) {
-      const searchConditions = {
-        $or: [
-          { workDescription: new RegExp(escapeRegex(search), 'i') },
-          { ida: new RegExp(escapeRegex(search), 'i') },
-        ],
-      }
-
-      // If there are already conditions, combine them with $and
-      if (Object.keys(matchConditions).length > 0) {
-        const existingConditions = { ...matchConditions }
-        // Clear matchConditions and rebuild with $and
-        Object.keys(matchConditions).forEach(key => delete matchConditions[key])
-        matchConditions.$and = [existingConditions, searchConditions]
-      } else {
-        // If no other conditions, just use the search conditions
-        matchConditions.$or = searchConditions.$or
-      }
-    }
-
-    // Apply term/house selection intelligently
-    const lsSelR = getLsTermSelection(req)
-    const reqHouseR = req.query.house
-    const lsGateR =
-      reqHouseR === 'Lok Sabha'
-        ? {
-            house: 'Lok Sabha',
-            lsTerm: lsSelR === 'both' ? { $in: [17, 18] } : parseInt(lsSelR, 10),
-          }
-        : reqHouseR === 'Rajya Sabha'
-          ? { house: 'Rajya Sabha' }
-          : {
-              $or: [
-                { house: 'Rajya Sabha' },
-                {
-                  house: 'Lok Sabha',
-                  lsTerm: lsSelR === 'both' ? { $in: [17, 18] } : parseInt(lsSelR, 10),
-                },
-              ],
-            }
-
-    // The flag makes the common case fast, while this lookup protects reads if a
-    // sync stops after refreshing completed works but before recommendations.
-    const excludeCompletedStages = [
-      {
-        $lookup: {
-          from: 'works_completed',
-          let: { workId: '$workId', house: '$house', lsTerm: '$lsTerm' },
-          pipeline: [
-            {
-              $match: {
-                $expr: {
-                  $and: [
-                    { $eq: ['$workId', '$$workId'] },
-                    { $eq: ['$house', '$$house'] },
-                    { $eq: [{ $ifNull: ['$lsTerm', null] }, { $ifNull: ['$$lsTerm', null] }] },
-                  ],
-                },
-              },
-            },
-            { $limit: 1 },
-          ],
-          as: 'completedMatch',
+// Summary + status distribution over the filtered recommended works, in one pass.
+const recommendedSummaryFacet = {
+  summary: [
+    {
+      $group: {
+        _id: null,
+        totalEstimatedCost: { $sum: { $toDouble: { $ifNull: ['$recommendedAmount', 0] } } },
+        avgEstimatedCost: { $avg: { $toDouble: { $ifNull: ['$recommendedAmount', 0] } } },
+        totalWorks: { $sum: 1 },
+        uniqueCategories: { $addToSet: '$workCategory' },
+        uniqueDistricts: { $addToSet: '$constituency' },
+        totalExpectedBeneficiaries: {
+          $sum: { $toDouble: { $ifNull: ['$expected_beneficiaries', 0] } },
         },
       },
-      { $match: { completedMatch: { $size: 0 } } },
-    ]
+    },
+  ],
+  statusDistribution: [
+    {
+      $group: {
+        _id: { $ifNull: ['$status', 'Recommended'] },
+        count: { $sum: 1 },
+        totalCost: { $sum: { $toDouble: { $ifNull: ['$recommendedAmount', 0] } } },
+      },
+    },
+  ],
+}
 
-    // Sort configuration
-    const sortConfig = {}
-    if (sort.startsWith('-')) {
-      sortConfig[sort.substring(1)] = -1
-    } else {
-      sortConfig[sort] = 1
+const EMPTY_RECOMMENDED_SUMMARY = {
+  totalEstimatedCost: 0,
+  avgEstimatedCost: 0,
+  totalWorks: 0,
+  uniqueCategories: [],
+  uniqueDistricts: [],
+  statusDistribution: [],
+  totalExpectedBeneficiaries: 0,
+}
+
+// GET /api/works/recommended - Recommended works with filters
+const getRecommendedWorks = async (req, res, next) => {
+  try {
+    const { page = 1, limit = 20, sort, year, category, search, status } = req.query
+    const { page: safePage, limit: safeLimit, skip } = validatePagination(page, limit)
+    const hasPayments = parseBooleanParam(req.query.has_payments)
+    if (hasPayments === null) return badRequest(res, 'has_payments must be true or false')
+
+    const sortConfig = resolveSort(sort, RECOMMENDED_SORT_FIELDS, '-recommendationDate')
+    if (!sortConfig) {
+      return badRequest(
+        res,
+        `Invalid sort field. Allowed: ${allowedSortList(RECOMMENDED_SORT_FIELDS)}`
+      )
     }
 
-    // Small unfiltered pages can use the materialized completion flag directly.
-    const fastPath = !has_payments && !year && !category && !search && safeLimit <= 5
+    const built = await buildWorksMatch(req, {
+      amountField: 'recommendedAmount',
+      dateField: 'recommendationDate',
+    })
+    if (built.error) return badRequest(res, built.error)
+
+    // isCompleted is set by the sync for every recommendation that also appears
+    // in works_completed (same house, term, state and workId); collections are
+    // swapped in together, so the flag is always consistent with works_completed.
+    // Legacy snapshots physically excluded completed recommendations, so a
+    // missing flag also means outstanding.
+    const conditions = [...built.match.$and, { isCompleted: { $ne: true } }]
+    if (typeof status === 'string' && status.trim()) conditions.push({ status })
+    const match = { $and: conditions }
+
+    const filters = { ...echoFilters(req.query), status, has_payments: hasPayments }
+
+    // Small unfiltered pages (dashboard widgets) skip the summary aggregation.
+    const fastPath = hasPayments === undefined && !year && !category && !search && safeLimit <= 5
     if (fastPath) {
-      try {
-        // Legacy snapshots physically excluded completed recommendations, so a
-        // missing flag is also an outstanding recommendation.
-        const baseQuery = { $and: [matchConditions, lsGateR, { isCompleted: { $ne: true } }] }
-        const quickDocs = await WorksRecommended.aggregate([
-          { $match: baseQuery },
-          ...excludeCompletedStages,
+      const [quickDocs, totalsArr] = await Promise.all([
+        WorksRecommended.aggregate([
+          { $match: match },
           { $sort: sortConfig },
           { $skip: skip },
           { $limit: safeLimit },
@@ -446,512 +345,142 @@ const getRecommendedWorks = async (req, res, next) => {
               workId: 1,
             },
           },
-        ]).option({ allowDiskUse: true, maxTimeMS: aggregationDeadlineMs })
-
-        const pageItems = quickDocs.map(doc => ({
-          house: doc.house,
-          lsTerm: doc.lsTerm,
-          work_description: doc.workDescription,
-          work_description_hi: doc.workDescription,
-          category: doc.workCategory,
-          category_hi: doc.workCategory,
-          estimated_cost: doc.recommendedAmount,
-          recommended_date: doc.recommendationDate,
-          recommended_year: doc.recommendationDate
-            ? new Date(doc.recommendationDate).getFullYear()
-            : undefined,
-          status: 'Recommended',
-          status_hi: 'Recommended',
-          location: doc.ida,
-          location_hi: doc.ida,
-          district: doc.constituency,
-          district_hi: doc.constituency,
-          state: doc.state,
-          state_hi: doc.state,
-          expected_beneficiaries: doc.expected_beneficiaries || 0,
-          priority: doc.priority,
-          mp_details: {
-            name: doc.mpName,
-            name_hi: doc.mpName,
-            constituency: doc.constituency,
-            party: doc.house,
+        ]).option({ maxTimeMS: AGGREGATION_DEADLINE_MS }),
+        WorksRecommended.aggregate([
+          { $match: match },
+          {
+            $group: {
+              _id: null,
+              total: { $sum: 1 },
+              totalEstimatedCost: { $sum: { $toDouble: { $ifNull: ['$recommendedAmount', 0] } } },
+            },
           },
-          workId: doc.workId,
-          hasPayments: false,
-          totalPaid: 0,
-          paymentCount: 0,
-        }))
+        ]).option({ maxTimeMS: AGGREGATION_DEADLINE_MS }),
+      ])
+      const totals = totalsArr[0] || { total: 0, totalEstimatedCost: 0 }
 
-        let approxTotal
-        try {
-          const countResult = await WorksRecommended.aggregate([
-            { $match: baseQuery },
-            ...excludeCompletedStages,
-            { $count: 'total' },
-          ]).option({ allowDiskUse: true, maxTimeMS: aggregationDeadlineMs })
-          approxTotal = countResult[0]?.total || 0
-        } catch (countError) {
-          if (countError?.code !== 50 && countError?.codeName !== 'MaxTimeMSExpired') {
-            throw countError
-          }
-          // Preserve a successfully fetched fast-path page. This indexed count
-          // is an upper bound only while a multi-collection sync is in progress.
-          approxTotal = await WorksRecommended.countDocuments(baseQuery)
-        }
+      const pageItems = quickDocs.map(doc => ({
+        house: doc.house,
+        lsTerm: doc.lsTerm,
+        work_description: doc.workDescription,
+        work_description_hi: doc.workDescription,
+        category: doc.workCategory,
+        category_hi: doc.workCategory,
+        estimated_cost: doc.recommendedAmount,
+        recommended_date: doc.recommendationDate,
+        recommended_year: doc.recommendationDate
+          ? new Date(doc.recommendationDate).getFullYear()
+          : undefined,
+        status: 'Recommended',
+        status_hi: 'Recommended',
+        location: doc.ida,
+        location_hi: doc.ida,
+        district: doc.constituency,
+        district_hi: doc.constituency,
+        state: doc.state,
+        state_hi: doc.state,
+        expected_beneficiaries: doc.expected_beneficiaries || 0,
+        priority: doc.priority,
+        mp_details: {
+          name: doc.mpName,
+          name_hi: doc.mpName,
+          constituency: doc.constituency,
+          party: doc.house,
+        },
+        workId: doc.workId,
+        hasPayments: false,
+        totalPaid: 0,
+        paymentCount: 0,
+      }))
 
-        return res.json({
-          success: true,
-          data: {
-            recommendedWorks: pageItems,
-            pagination: {
-              currentPage: parseInt(page),
-              totalPages: Math.ceil(approxTotal / safeLimit),
-              totalCount: approxTotal,
-              hasNext: parseInt(page) * safeLimit < approxTotal,
-              hasPrev: parseInt(page) > 1,
-            },
-            summary: {
-              totalEstimatedCost: pageItems.reduce((s, w) => s + (w.estimated_cost || 0), 0),
-              avgEstimatedCost: pageItems.length
-                ? pageItems.reduce((s, w) => s + (w.estimated_cost || 0), 0) / pageItems.length
-                : 0,
-              totalWorks: approxTotal,
-              uniqueCategories: [],
-              uniqueDistricts: [],
-              statusDistribution: [],
-            },
-            filters: {
-              mp_id,
-              state,
-              constituency,
-              district,
-              category,
-              year,
-              status,
-              min_cost,
-              max_cost,
-              search,
-              has_payments,
-            },
-            lastUpdated: new Date().toISOString(),
+      return res.json({
+        success: true,
+        data: {
+          recommendedWorks: pageItems,
+          pagination: buildPagination(safePage, safeLimit, totals.total),
+          summary: {
+            totalEstimatedCost: totals.totalEstimatedCost,
+            avgEstimatedCost: totals.total ? totals.totalEstimatedCost / totals.total : 0,
+            totalWorks: totals.total,
+            uniqueCategories: [],
+            uniqueDistricts: [],
+            statusDistribution: [],
           },
-        })
-      } catch {
-        // fall through to heavy pipeline
-      }
-    }
-
-    // Metrics-v2 snapshots retain completed recommendations for utilization.
-    // Check both the materialized flag and completed collection so an interrupted
-    // multi-collection refresh cannot expose completed work as outstanding.
-    const pipeline = [
-      { $match: { $and: [matchConditions, lsGateR, { isCompleted: { $ne: true } }] } },
-      ...excludeCompletedStages,
-      {
-        $lookup: {
-          from: 'mps',
-          localField: 'mp_id',
-          foreignField: '_id',
-          as: 'mp_details',
+          filters,
+          lastUpdated: new Date().toISOString(),
         },
-      },
-      { $unwind: { path: '$mp_details', preserveNullAndEmptyArrays: true } },
-      // Add payment information lookup if payment filtering is needed
-      ...(has_payments !== undefined
-        ? [
-            {
-              $lookup: {
-                from: 'expenditures',
-                let: { workId: '$workId' },
-                pipeline: [
-                  {
-                    $match: {
-                      $expr: {
-                        $and: [
-                          { $eq: ['$workId', '$$workId'] },
-                          { $eq: ['$paymentStatus', 'Payment Success'] },
-                        ],
-                      },
-                    },
-                  },
-                  {
-                    $group: {
-                      _id: null,
-                      totalPaid: { $sum: '$expenditureAmount' },
-                      paymentCount: { $sum: 1 },
-                    },
-                  },
-                ],
-                as: 'payment_data',
-              },
-            },
-          ]
-        : []),
-      {
-        $project: {
-          house: 1,
-          lsTerm: 1,
-          work_description: { $ifNull: ['$workDescription', '$work_description'] },
-          work_description_hi: { $ifNull: ['$workDescription', '$work_description'] },
-          category: { $ifNull: ['$workCategory', '$category'] },
-          category_hi: { $ifNull: ['$workCategory', '$category'] },
-          estimated_cost: { $toDouble: { $ifNull: ['$recommendedAmount', '$estimated_cost'] } },
-          recommended_date: { $ifNull: ['$recommendationDate', '$recommended_date'] },
-          recommended_year: {
-            $year: { $ifNull: ['$recommendationDate', { $toDate: '$recommended_date' }] },
-          },
-          status: { $ifNull: ['$status', 'Recommended'] },
-          status_hi: { $ifNull: ['$status', 'Recommended'] },
-          location: { $ifNull: ['$ida', '$location'] },
-          location_hi: { $ifNull: ['$ida', '$location'] },
-          district: { $ifNull: ['$constituency', '$district'] },
-          district_hi: { $ifNull: ['$constituency', '$district'] },
-          state: 1,
-          state_hi: '$state',
-          expected_beneficiaries: { $toDouble: { $ifNull: ['$expected_beneficiaries', 0] } },
-          priority: 1,
-          mp_details: {
-            name: '$mpName',
-            name_hi: '$mpName',
-            constituency: '$constituency',
-            party: '$house',
-          },
-          // Payment information
-          workId: 1,
-          // Add payment fields when payment lookup is performed
-          ...(has_payments !== undefined
-            ? {
-                hasPayments: { $gt: [{ $size: '$payment_data' }, 0] },
-                totalPaid: { $ifNull: [{ $arrayElemAt: ['$payment_data.totalPaid', 0] }, 0] },
-                paymentCount: { $ifNull: [{ $arrayElemAt: ['$payment_data.paymentCount', 0] }, 0] },
-              }
-            : {}),
-        },
-      },
-      ...(year ? [{ $match: { recommended_year: parseInt(year) } }] : []),
-      // Apply payment filtering after projection but before sorting/pagination
-      ...(has_payments !== undefined
-        ? [
-            {
-              $match: {
-                hasPayments: has_payments === 'true' || has_payments === '1',
-              },
-            },
-          ]
-        : []),
-      { $sort: sortConfig },
-      { $skip: skip },
-      { $limit: safeLimit },
-    ]
-
-    const recommendedWorks = await WorksRecommended.aggregate(pipeline).option({
-      allowDiskUse: true,
-      maxTimeMS: aggregationDeadlineMs,
-    })
-
-    // Compute totalCount using the same filtering logic as main pipeline
-    const totalCountPipeline = [
-      { $match: { $and: [matchConditions, lsGateR, { isCompleted: { $ne: true } }] } },
-      ...excludeCompletedStages,
-      // Add payment lookup for count calculation if payment filtering is applied
-      ...(has_payments !== undefined
-        ? [
-            {
-              $lookup: {
-                from: 'expenditures',
-                let: { workId: '$workId' },
-                pipeline: [
-                  {
-                    $match: {
-                      $expr: {
-                        $and: [
-                          { $eq: ['$workId', '$$workId'] },
-                          { $eq: ['$paymentStatus', 'Payment Success'] },
-                        ],
-                      },
-                    },
-                  },
-                ],
-                as: 'payment_data',
-              },
-            },
-          ]
-        : []),
-      {
-        $project: {
-          recommended_date: { $ifNull: ['$recommendationDate', '$recommended_date'] },
-          // Add hasPayments field for filtering if payment filtering is applied
-          ...(has_payments !== undefined
-            ? {
-                hasPayments: { $gt: [{ $size: '$payment_data' }, 0] },
-              }
-            : {}),
-        },
-      },
-      ...(year
-        ? [
-            {
-              $match: {
-                $expr: { $eq: [{ $year: { $toDate: '$recommended_date' } }, parseInt(year)] },
-              },
-            },
-          ]
-        : []),
-      // Apply payment filtering for count calculation
-      ...(has_payments !== undefined
-        ? [
-            {
-              $match: {
-                hasPayments: has_payments === 'true' || has_payments === '1',
-              },
-            },
-          ]
-        : []),
-      { $count: 'total' },
-    ]
-
-    const totalCountAgg = await WorksRecommended.aggregate(totalCountPipeline).option({
-      allowDiskUse: true,
-      maxTimeMS: aggregationDeadlineMs,
-    })
-    const totalCount = totalCountAgg[0]?.total || 0
-
-    // Get summary statistics - include payment filtering if applied
-    const summaryPipeline = [
-      { $match: { $and: [matchConditions, lsGateR, { isCompleted: { $ne: true } }] } },
-      ...excludeCompletedStages,
-      // Add payment lookup for summary calculation if payment filtering is applied
-      ...(has_payments !== undefined
-        ? [
-            {
-              $lookup: {
-                from: 'expenditures',
-                let: { workId: '$workId' },
-                pipeline: [
-                  {
-                    $match: {
-                      $expr: {
-                        $and: [
-                          { $eq: ['$workId', '$$workId'] },
-                          { $eq: ['$paymentStatus', 'Payment Success'] },
-                        ],
-                      },
-                    },
-                  },
-                ],
-                as: 'payment_data',
-              },
-            },
-          ]
-        : []),
-      {
-        $project: {
-          recommendedAmount: 1,
-          workCategory: 1,
-          constituency: 1,
-          status: 1,
-          expected_beneficiaries: 1,
-          // Add hasPayments field for filtering if payment filtering is applied
-          ...(has_payments !== undefined
-            ? {
-                hasPayments: { $gt: [{ $size: '$payment_data' }, 0] },
-              }
-            : {}),
-        },
-      },
-      // Apply payment filtering for summary calculation
-      ...(has_payments !== undefined
-        ? [
-            {
-              $match: {
-                hasPayments: has_payments === 'true' || has_payments === '1',
-              },
-            },
-          ]
-        : []),
-      {
-        $group: {
-          _id: null,
-          totalEstimatedCost: { $sum: { $toDouble: { $ifNull: ['$recommendedAmount', 0] } } },
-          avgEstimatedCost: { $avg: { $toDouble: { $ifNull: ['$recommendedAmount', 0] } } },
-          totalWorks: { $sum: 1 },
-          uniqueCategories: { $addToSet: '$workCategory' },
-          uniqueDistricts: { $addToSet: '$constituency' },
-          statusDistribution: { $push: { $ifNull: ['$status', 'Recommended'] } },
-          totalExpectedBeneficiaries: {
-            $sum: { $toDouble: { $ifNull: ['$expected_beneficiaries', 0] } },
-          },
-        },
-      },
-    ]
-
-    let summaryArr = []
-    try {
-      summaryArr = await WorksRecommended.aggregate(summaryPipeline).option({
-        allowDiskUse: true,
-        maxTimeMS: 5000,
       })
-    } catch {
-      summaryArr = []
     }
-    const [summary] = summaryArr
 
-    // Get status distribution - include payment filtering if applied
-    const statusDistributionPipeline = [
-      { $match: { $and: [matchConditions, lsGateR, { isCompleted: { $ne: true } }] } },
-      ...excludeCompletedStages,
-      // Add payment lookup for status distribution if payment filtering is applied
-      ...(has_payments !== undefined
-        ? [
-            {
-              $lookup: {
-                from: 'expenditures',
-                let: { workId: '$workId' },
-                pipeline: [
-                  {
-                    $match: {
-                      $expr: {
-                        $and: [
-                          { $eq: ['$workId', '$$workId'] },
-                          { $eq: ['$paymentStatus', 'Payment Success'] },
-                        ],
-                      },
-                    },
-                  },
-                ],
-                as: 'payment_data',
-              },
-            },
-          ]
-        : []),
-      {
-        $project: {
-          status: 1,
-          recommendedAmount: 1,
-          // Add hasPayments field for filtering if payment filtering is applied
-          ...(has_payments !== undefined
-            ? {
-                hasPayments: { $gt: [{ $size: '$payment_data' }, 0] },
-              }
-            : {}),
-        },
-      },
-      // Apply payment filtering for status distribution
-      ...(has_payments !== undefined
-        ? [
-            {
-              $match: {
-                hasPayments: has_payments === 'true' || has_payments === '1',
-              },
-            },
-          ]
-        : []),
-      {
-        $group: {
-          _id: { $ifNull: ['$status', 'Recommended'] },
-          count: { $sum: 1 },
-          totalCost: { $sum: { $toDouble: { $ifNull: ['$recommendedAmount', 0] } } },
-        },
-      },
-    ]
-
+    let recommendedWorks
+    let totalCount
+    let summary
     let statusDistribution = []
-    try {
-      statusDistribution = await WorksRecommended.aggregate(statusDistributionPipeline).option({
-        allowDiskUse: true,
-        maxTimeMS: 5000,
-      })
-    } catch {
-      statusDistribution = []
+
+    if (hasPayments !== undefined) {
+      // The payment filter needs the expenditures join before paging, so do the
+      // join once and derive rows, count and summary from it.
+      const [result] = await WorksRecommended.aggregate([
+        { $match: match },
+        ...paymentLookupStages(),
+        { $match: { hasPayments } },
+        {
+          $facet: {
+            rows: [
+              { $sort: sortConfig },
+              { $skip: skip },
+              { $limit: safeLimit },
+              {
+                $project: {
+                  ...RECOMMENDED_PROJECTION,
+                  hasPayments: 1,
+                  totalPaid: 1,
+                  paymentCount: 1,
+                },
+              },
+            ],
+            count: [{ $count: 'total' }],
+            ...recommendedSummaryFacet,
+          },
+        },
+      ]).option({ allowDiskUse: true, maxTimeMS: AGGREGATION_DEADLINE_MS })
+      recommendedWorks = result.rows
+      totalCount = result.count[0]?.total || 0
+      summary = result.summary[0]
+      statusDistribution = result.statusDistribution
+    } else {
+      const [rows, count, summaryResult] = await Promise.all([
+        WorksRecommended.aggregate([
+          { $match: match },
+          { $sort: sortConfig },
+          { $skip: skip },
+          { $limit: safeLimit },
+          { $project: RECOMMENDED_PROJECTION },
+        ]).option({ allowDiskUse: true, maxTimeMS: AGGREGATION_DEADLINE_MS }),
+        WorksRecommended.countDocuments(match).maxTimeMS(AGGREGATION_DEADLINE_MS),
+        // The summary is best-effort: a very broad query still gets its rows.
+        WorksRecommended.aggregate([{ $match: match }, { $facet: recommendedSummaryFacet }])
+          .option({ allowDiskUse: true, maxTimeMS: SUMMARY_DEADLINE_MS })
+          .catch(() => []),
+      ])
+      recommendedWorks = await attachPayments(rows)
+      totalCount = count
+      summary = summaryResult[0]?.summary?.[0]
+      statusDistribution = summaryResult[0]?.statusDistribution || []
     }
-
-    // Add payment information to recommended works that don't have payment filtering applied
-    const worksWithPayments =
-      has_payments !== undefined
-        ? recommendedWorks // Payment data already included in aggregation pipeline
-        : await Promise.all(
-            recommendedWorks.map(async work => {
-              if (work.workId) {
-                try {
-                  const payments = await Expenditure.find({
-                    workId: work.workId,
-                    paymentStatus: 'Payment Success',
-                    house: work.house,
-                    ...(work.house === 'Lok Sabha' ? { lsTerm: work.lsTerm } : {}),
-                  }).select('expenditureAmount')
-
-                  const totalPaid = payments.reduce(
-                    (sum, payment) => sum + (payment.expenditureAmount || 0),
-                    0
-                  )
-                  const paymentCount = payments.length
-
-                  return {
-                    ...work,
-                    hasPayments: paymentCount > 0,
-                    totalPaid: totalPaid,
-                    paymentCount: paymentCount,
-                  }
-                } catch (error) {
-                  console.error('Error fetching payments for work:', work.workId, error)
-                }
-              }
-
-              return {
-                ...work,
-                hasPayments: false,
-                totalPaid: 0,
-                paymentCount: 0,
-              }
-            })
-          )
-
-    // No need for JavaScript filtering - it's now handled in the database aggregation pipeline
-    const filteredWorks = worksWithPayments
 
     res.json({
       success: true,
       data: {
-        recommendedWorks: filteredWorks,
-        pagination: {
-          currentPage: safePage,
-          totalPages: Math.ceil(totalCount / safeLimit),
-          totalCount,
-          hasNext: safePage * safeLimit < totalCount,
-          hasPrev: safePage > 1,
-        },
-        summary: summary
-          ? {
-              ...summary,
-              statusDistribution,
-            }
-          : {
-              totalEstimatedCost: 0,
-              avgEstimatedCost: 0,
-              totalWorks: 0,
-              uniqueCategories: [],
-              uniqueDistricts: [],
-              statusDistribution: [],
-              totalExpectedBeneficiaries: 0,
-            },
-        filters: {
-          mp_id,
-          state,
-          constituency,
-          district,
-          category,
-          year,
-          status,
-          min_cost,
-          max_cost,
-          search,
-          has_payments,
-        },
+        recommendedWorks,
+        pagination: buildPagination(safePage, safeLimit, totalCount),
+        summary: summary ? { ...summary, statusDistribution } : EMPTY_RECOMMENDED_SUMMARY,
+        filters,
         lastUpdated: new Date().toISOString(),
       },
     })
   } catch (error) {
-    if (error?.code === 50 || error?.codeName === 'MaxTimeMSExpired') {
+    if (isTimeout(error)) {
       return res.status(503).json({
         success: false,
         error: 'This works query is too broad. Add a state, constituency, MP, or category filter.',
@@ -961,154 +490,73 @@ const getRecommendedWorks = async (req, res, next) => {
   }
 }
 
-// GET /api/works/categories - Get work categories for both completed and recommended
 // GET /api/works/constituencies - Get all unique constituencies
 const getConstituencies = async (req, res, next) => {
   try {
     const { state, house } = req.query
-    const lsSel = getLsTermSelection(req)
-
-    let matchStage = {}
-    if (state) matchStage.state = new RegExp(escapeRegex(state), 'i')
-    if (house === 'Lok Sabha') {
-      Object.assign(
-        matchStage,
-        { house: 'Lok Sabha' },
-        lsSel === 'both' ? { lsTerm: { $in: [17, 18] } } : { lsTerm: parseInt(lsSel, 10) }
-      )
-    } else if (house === 'Rajya Sabha') {
-      Object.assign(matchStage, { house: 'Rajya Sabha' })
+    if (house !== undefined && !['Lok Sabha', 'Rajya Sabha', 'Both Houses'].includes(house)) {
+      return badRequest(res, 'house must be Lok Sabha, Rajya Sabha or Both Houses')
     }
 
-    // Build aggregation pipeline for both collections
-    const pipeline = [
-      ...(Object.keys(matchStage).length > 0 ? [{ $match: matchStage }] : []),
+    // Same house / term default as the other works and summary endpoints.
+    const conditions = [buildHouseGate(req)]
+    const stateMatch = await buildStateMatch(state)
+    if (stateMatch !== undefined) conditions.push({ state: stateMatch })
+    const match = { $and: conditions }
+
+    const groupStages = amountField => [
       {
         $group: {
-          _id: {
-            constituency: '$constituency',
-            state: '$state',
-          },
+          _id: { constituency: '$constituency', state: '$state' },
           projectCount: { $sum: 1 },
-          totalAmount: {
-            $sum: {
-              $toDouble: {
-                $ifNull: [
-                  '$finalAmount', // works_completed field
-                  '$recommendedAmount', // works_recommended field
-                ],
-              },
-            },
-          },
-        },
-      },
-      {
-        $project: {
-          constituency: '$_id.constituency',
-          state: '$_id.state',
-          projectCount: 1,
-          totalAmount: { $round: ['$totalAmount', 2] },
+          totalAmount: { $sum: { $toDouble: { $ifNull: [`$${amountField}`, 0] } } },
         },
       },
     ]
 
-    const recommendedPipeline = [
-      ...(Object.keys(matchStage).length > 0 ? [{ $match: matchStage }] : []),
-      {
-        $lookup: {
-          from: 'works_completed',
-          let: {
-            workId: '$workId',
-            house: '$house',
-            lsTerm: '$lsTerm',
-            state: '$state',
-            constituency: '$constituency',
-          },
-          pipeline: [
-            {
-              $match: {
-                $expr: {
-                  $and: [
-                    { $eq: ['$workId', '$$workId'] },
-                    { $eq: ['$house', '$$house'] },
-                    { $eq: [{ $ifNull: ['$lsTerm', null] }, { $ifNull: ['$$lsTerm', null] }] },
-                    { $eq: ['$state', '$$state'] },
-                    { $eq: ['$constituency', '$$constituency'] },
-                  ],
-                },
-              },
-            },
-          ],
-          as: 'completedMatch',
-        },
-      },
-      { $match: { completedMatch: { $size: 0 } } },
-      ...pipeline.slice(Object.keys(matchStage).length > 0 ? 1 : 0),
-    ]
-
-    // Run both aggregations in parallel for efficiency
-    const [completedConstituencies, recommendedConstituencies] = await Promise.all([
-      WorksCompleted.aggregate(pipeline),
-      WorksRecommended.aggregate(recommendedPipeline),
+    // Completed works plus recommendations that have not been completed yet
+    // (isCompleted is maintained by the sync; see getRecommendedWorks).
+    const [completedConstituencies, recommendedConstituencies, states] = await Promise.all([
+      WorksCompleted.aggregate([{ $match: match }, ...groupStages('finalAmount')]).option({
+        maxTimeMS: AGGREGATION_DEADLINE_MS,
+      }),
+      WorksRecommended.aggregate([
+        { $match: { $and: [...conditions, { isCompleted: { $ne: true } }] } },
+        ...groupStages('recommendedAmount'),
+      ]).option({ maxTimeMS: AGGREGATION_DEADLINE_MS }),
+      getKnownStates(),
     ])
 
-    // Merge and deduplicate constituencies
+    // Merge completed and outstanding recommended counts per constituency
     const constituencyMap = new Map()
-
-    // Add completed works constituencies
-    completedConstituencies.forEach(c => {
-      const key = `${c.constituency}|${c.state}`
-      constituencyMap.set(key, {
-        constituency: c.constituency,
-        state: c.state,
-        projectCount: c.projectCount,
-        totalAmount: c.totalAmount,
-      })
-    })
-
-    // Merge recommended works constituencies
-    recommendedConstituencies.forEach(c => {
-      const key = `${c.constituency}|${c.state}`
-      if (constituencyMap.has(key)) {
-        // Combine counts and amounts if constituency already exists
-        const existing = constituencyMap.get(key)
+    for (const c of [...completedConstituencies, ...recommendedConstituencies]) {
+      const { constituency, state: cState } = c._id
+      const key = `${constituency}|${cState}`
+      const existing = constituencyMap.get(key)
+      if (existing) {
         existing.projectCount += c.projectCount
-        existing.totalAmount += c.totalAmount // Accumulate without rounding
+        existing.totalAmount += c.totalAmount
       } else {
-        // Add new constituency
         constituencyMap.set(key, {
-          constituency: c.constituency,
-          state: c.state,
+          constituency,
+          state: cState,
           projectCount: c.projectCount,
           totalAmount: c.totalAmount,
         })
       }
-    })
+    }
 
-    // Convert map to sorted array and round totalAmount at output
     const constituencies = Array.from(constituencyMap.values())
-      .map(c => ({
-        ...c,
-        totalAmount: Math.round(c.totalAmount * 100) / 100,
-      }))
-      .sort((a, b) => a.constituency.localeCompare(b.constituency))
-
-    // Get states list from both collections and combine
-    const [completedStates, recommendedStates] = await Promise.all([
-      WorksCompleted.distinct('state'),
-      WorksRecommended.distinct('state'),
-    ])
-
-    const uniqueStates = [...new Set([...completedStates, ...recommendedStates])]
-    uniqueStates.sort()
+      .map(c => ({ ...c, totalAmount: Math.round(c.totalAmount * 100) / 100 }))
+      .sort((a, b) => String(a.constituency ?? '').localeCompare(String(b.constituency ?? '')))
 
     res.json({
       success: true,
       data: {
         constituencies,
-        states: uniqueStates,
+        states,
         totalConstituencies: constituencies.length,
-        totalStates: uniqueStates.length,
+        totalStates: states.length,
       },
       lastUpdated: new Date().toISOString(),
     })
@@ -1117,12 +565,14 @@ const getConstituencies = async (req, res, next) => {
   }
 }
 
+// GET /api/works/categories - Get work categories for both completed and recommended
 const getWorkCategories = async (req, res, next) => {
   try {
     const { state, house } = req.query
     const lsSel = getLsTermSelection(req)
     const matchStage = {}
-    if (state) matchStage.state = new RegExp(escapeRegex(state), 'i')
+    const stateMatch = await buildStateMatch(state)
+    if (stateMatch !== undefined) matchStage.state = stateMatch
     if (house === 'Lok Sabha') {
       Object.assign(
         matchStage,

@@ -21,6 +21,7 @@ const {
   securityLogger,
   parameterPollutionProtection,
   noSQLInjectionProtection,
+  rejectNonScalarQuery,
 } = require('./middleware/sanitization')
 const { generalApiLimiter, securityRateLimiting } = require('./middleware/rateLimiting')
 
@@ -72,15 +73,6 @@ app.use(
     },
   })
 )
-
-// Apply security logging for all requests
-app.use(securityLogger)
-
-// NoSQL injection protection
-app.use(noSQLInjectionProtection)
-
-// HTTP Parameter Pollution protection
-app.use(parameterPollutionProtection)
 
 // CORS configuration
 const allowedOrigins =
@@ -154,6 +146,19 @@ app.use(
     },
   })
 )
+
+// Request inspection and sanitization run after the body parsers so they see
+// (and clean) JSON / form bodies as well as the query string.
+app.use(securityLogger)
+
+// NoSQL injection protection
+app.use(noSQLInjectionProtection)
+
+// HTTP Parameter Pollution protection
+app.use(parameterPollutionProtection)
+
+// Query values must be single strings (no repeated params or nested objects)
+app.use(rejectNonScalarQuery)
 
 // API routes
 app.use('/api', routes)
@@ -295,14 +300,16 @@ process.on('uncaughtException', error => {
   handleShutdown('UNCAUGHT_EXCEPTION')
 })
 
-process.on('unhandledRejection', (reason, promise) => {
+// A stray rejected promise (for example a background refresh that failed) is
+// logged but does not take the whole API down; request handlers report their
+// own errors.
+process.on('unhandledRejection', reason => {
   secureLogger.error('Unhandled Rejection', {
-    category: 'shutdown',
+    category: 'error',
     reason: reason?.toString(),
-    promise: promise?.toString(),
+    stack: reason?.stack,
     timestamp: new Date().toISOString(),
   })
-  handleShutdown('UNHANDLED_REJECTION')
 })
 
 module.exports = app
