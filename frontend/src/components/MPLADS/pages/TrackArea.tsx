@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { FiMap, FiSearch, FiFilter } from 'react-icons/fi'
 import { worksAPI } from '../../../services/api/works'
 import { CACHE_TIMES } from '../../../utils/constants/api'
@@ -23,9 +23,12 @@ const TrackArea = () => {
     queryKey: ['constituencies', selectedState],
     queryFn: () => worksAPI.getConstituencies({ state: selectedState }),
     staleTime: CACHE_TIMES.WORKS,
+    // Picking a constituency also sets the state, which refetches this list.
+    // Keep the current options meanwhile so the selected value stays visible.
+    placeholderData: keepPreviousData,
   })
 
-  const constituencies = constituenciesData?.data?.constituencies || []
+  const fetchedConstituencies = constituenciesData?.data?.constituencies || []
   const states = constituenciesData?.data?.states || []
 
   const handleReset = () => {
@@ -37,6 +40,16 @@ const TrackArea = () => {
   const makeOptionKey = (c, s) => `${c}|||${s}`
   const selectedKey =
     selectedConstituency && selectedState ? makeOptionKey(selectedConstituency, selectedState) : ''
+
+  // The dropdown can only show a value that has a matching option, so make
+  // sure the current selection is always one of them.
+  const constituencies =
+    selectedKey &&
+    !fetchedConstituencies.some(
+      item => makeOptionKey(item.constituency, item.state) === selectedKey
+    )
+      ? [{ constituency: selectedConstituency, state: selectedState }, ...fetchedConstituencies]
+      : fetchedConstituencies
 
   return (
     <div className="page-container">
