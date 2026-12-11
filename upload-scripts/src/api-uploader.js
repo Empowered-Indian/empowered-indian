@@ -1,8 +1,15 @@
+const crypto = require('crypto')
+const fs = require('fs')
+const path = require('path')
 const { MongoClient } = require('mongodb')
 const MPLADSApiClient = require('./mplads-api-client')
 const { transformAllData } = require('./data-transformer')
 const { validateAllData } = require('./data-validator')
-const { updateDataSyncMetadata } = require('./metadata-manager')
+const {
+  updateDataSyncMetadata,
+  getDataSyncMetadata,
+  recordUnchangedSync,
+} = require('./metadata-manager')
 require('dotenv').config()
 
 const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017/empowered_indian'
@@ -31,6 +38,31 @@ function assertCompleteTransformedSnapshot(bucket, label) {
       throw new Error(`Transformed MPLADS snapshot is empty: ${label} ${dataType}`)
     }
   }
+}
+
+/**
+ * Fingerprint of everything that decides what this sync writes: the
+ * transformed snapshot plus this script's own source files, so a code change
+ * (for example a new summary formula) always forces a full write.
+ * Rows are hashed one at a time to avoid building one huge string.
+ */
+function computeSnapshotFingerprint(transformedData) {
+  const hash = crypto.createHash('sha256')
+  for (const file of fs.readdirSync(__dirname).sort()) {
+    if (file.endsWith('.js')) {
+      hash.update(file).update(fs.readFileSync(path.join(__dirname, file)))
+    }
+  }
+  for (const house of ['lok_sabha', 'rajya_sabha']) {
+    for (const dataType of REQUIRED_DATA_TYPES) {
+      const rows = transformedData[house]?.[dataType] || []
+      hash.update(`|${house}:${dataType}:${rows.length}|`)
+      for (const row of rows) {
+        hash.update(JSON.stringify(row))
+      }
+    }
+  }
+  return hash.digest('hex')
 }
 
 async function insertManyInBatches(collection, documents, label, batchSize = 1000) {
@@ -1397,6 +1429,22 @@ async function syncMPLADSDataFromAPI(options = {}) {
       )
     }
 
+    // Skip every write when the portal returned exactly what the last
+    // successful sync stored. Set FORCE_FULL_SYNC=true to write anyway.
+    const snapshotHash = computeSnapshotFingerprint(transformedData)
+    const previous = await getDataSyncMetadata(db)
+    const forceFullSync = String(process.env.FORCE_FULL_SYNC || '').toLowerCase() === 'true'
+    if (!forceFullSync && previous.snapshotHash === snapshotHash) {
+      const liveMps = await db.collection(COLLECTIONS.MPs).estimatedDocumentCount()
+      if (liveMps > 0) {
+        await recordUnchangedSync(db)
+        console.log('\n⏭️  Portal data is unchanged since the last sync; nothing to write.')
+        console.log(`⏱️  Total runtime: ${Math.round((Date.now() - startTime) / 1000)} seconds`)
+        clearTimeout(timeoutId)
+        return { skipped: true, snapshotHash }
+      }
+    }
+
     console.log('\n📤 Starting MongoDB upload process...\n')
 
     // Write everything into staging collections; the site keeps reading the
@@ -1460,6 +1508,7 @@ async function syncMPLADSDataFromAPI(options = {}) {
       mps: mpCount,
       duration: duration,
       dataQuality: validation.summary.dataQuality,
+      snapshotHash,
     }
 
     await updateDataSyncMetadata(db, syncStats)
@@ -1515,6 +1564,7 @@ module.exports = {
   calculateSummaries,
   COLLECTIONS,
   STAGED_COLLECTIONS,
+  computeSnapshotFingerprint,
   prepareStagingCollections,
   swapStagingIntoLive,
   dropStagingCollections,

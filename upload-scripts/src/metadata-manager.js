@@ -101,6 +101,8 @@ async function updateDataSyncMetadata(db, syncStats) {
       dataQuality: syncStats.dataQuality || 100,
     },
     updateFrequency: process.env.UPDATE_FREQUENCY || 'daily',
+    snapshotHash: syncStats.snapshotHash || null,
+    lastCheckedAt: now,
     version: '1.0.0',
     createdAt: now,
     updatedAt: now,
@@ -118,6 +120,27 @@ async function updateDataSyncMetadata(db, syncStats) {
   console.log(`   Data Quality: ${metadata.syncStats.dataQuality}%`)
 
   return metadata
+}
+
+/**
+ * Record a sync that found no changes: lastUpdated keeps the date the data
+ * last changed, while the check time and next-update hint move forward.
+ */
+async function recordUnchangedSync(db) {
+  const now = new Date()
+  const nextUpdate = calculateNextUpdate(process.env.UPDATE_FREQUENCY || 'daily')
+  await db.collection('data_sync_metadata').updateOne(
+    { source: 'Official MPLADS Portal API' },
+    {
+      $set: {
+        lastCheckedAt: now,
+        nextUpdate,
+        nextUpdateFormatted: formatDateForFooter(nextUpdate),
+        nextUpdateInfo: formatNextUpdateInfo(nextUpdate),
+        updatedAt: now,
+      },
+    }
+  )
 }
 
 /**
@@ -184,6 +207,7 @@ module.exports = {
   formatDateForFooter,
   formatNextUpdateInfo,
   updateDataSyncMetadata,
+  recordUnchangedSync,
   getDataSyncMetadata,
   shouldUpdateData,
   createFooterDataResponse,
