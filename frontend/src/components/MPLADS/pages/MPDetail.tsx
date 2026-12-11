@@ -1,24 +1,10 @@
 import { useEffect, useState } from 'react'
 import { useParams, Link, useLocation, useNavigate } from 'react-router-dom'
-import {
-  FiArrowLeft,
-  FiUser,
-  FiTrendingUp,
-  FiDollarSign,
-  FiCheckCircle,
-  FiMapPin,
-  FiUsers,
-  FiTarget,
-  FiAlertTriangle,
-  FiCopy,
-  FiBarChart2,
-} from 'react-icons/fi'
+import { BarChart3, CircleAlert, Copy } from 'lucide-react'
 import { useMPDetails, useMPWorks } from '../../../hooks/useApi'
-import { formatINRCompact } from '../../../utils/formatters'
-import FundUtilizationGauge from '../components/Charts/FundUtilizationGauge'
-import InfoTooltip from '../components/Common/InfoTooltip'
+import { getUtilizationLevel } from '../../../utils/utilization'
 import ProjectListing from '../components/Projects/ProjectListing'
-import SkeletonLoader from '../components/Common/SkeletonLoader'
+import InfoTooltip from '../components/Common/InfoTooltip'
 import { showSuccessToast, showErrorToast } from '../../../utils/errorHandling'
 import {
   getIdFromSlug,
@@ -29,16 +15,47 @@ import {
 import { mpladsAPI } from '../../../services/api'
 import { useFilters } from '../../../contexts/FilterContext'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import './MPDetail.css'
+import { Badge } from '@/components/ui/badge'
+import { Skeleton } from '@/components/ui/skeleton'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { EmptyState, LoadingState, PageHeader, Section } from '@/components/common/page'
+import { EntityHeader } from '@/components/common/page/EntityHeader'
+import { Amount, Percent, UtilizationBadge, formatCount } from '@/components/common/data'
+import {
+  BackLink,
+  DetailRows,
+  KeyFigures,
+  ProgressRow,
+  UtilizationInfo,
+  toneText,
+  useTabParam,
+} from '../components/Detail/DetailParts'
 import ExportMPsDetailAsPdf from '../../../utils/exportMPsDetailAsPdf'
+import Seo from '../../common/Seo'
+import { buildMpSeo, buildMpNotFoundSeo } from '../../../utils/seoContent.js'
+
+const MP_TABS = ['overview', 'projects', 'payments'] as const
+// "financial" was the old name of the Payments tab.
+const MP_TAB_ALIASES = { financial: 'payments', 'financial-details': 'payments' }
+
+const ordinal = (n: number) => {
+  const s = ['th', 'st', 'nd', 'rd']
+  const v = n % 100
+  return `${n}${s[(v - 20) % 10] || s[v] || s[0]}`
+}
+
+// Constituency names arrive in capitals ("THIRUVANANTHAPURAM").
+const titleCase = (value?: string) =>
+  String(value || '')
+    .toLowerCase()
+    .replace(/(^|[\s\-(/])([a-z])/g, (_m, sep, ch) => sep + ch.toUpperCase())
 
 const MPDetail = () => {
   const navigate = useNavigate()
   const { filters } = useFilters()
   const { mpId } = useParams()
   const location = useLocation()
-  const [activeTab, setActiveTab] = useState('overview')
+  const [activeTab, setActiveTab] = useTabParam(MP_TABS, MP_TAB_ALIASES)
   const [resolvedIdFromSlug, setResolvedIdFromSlug] = useState(null)
   const [resolvedLsTerm, setResolvedLsTerm] = useState(null)
   const [resolvingSlug, setResolvingSlug] = useState(false)
@@ -99,31 +116,12 @@ const MPDetail = () => {
     }
   }, [mpError, resolvedIdFromSlug, cacheInvalidated, mpId, idInParam, bareId])
 
-  const formatCurrency = amount => {
-    return new Intl.NumberFormat('en-IN', {
-      style: 'currency',
-      currency: 'INR',
-      maximumFractionDigits: 0,
-    }).format(amount || 0)
-  }
-
-  const formatNumber = num => {
-    return new Intl.NumberFormat('en-IN').format(num || 0)
-  }
-
-  const getUtilizationClass = percentage => {
-    if (percentage >= 70) return 'high'
-    if (percentage >= 40) return 'medium'
-    return 'low'
-  }
-
   // Calculate project statistics from MP summary data
   const projectStats = {
     completed: mp.completedWorksCount || 0,
     ongoing:
       mp.pendingWorks ??
       Math.max(0, (mp.recommendedWorksCount || 0) - (mp.completedWorksCount || 0)),
-    recommended: mp.recommendedWorksCount || 0,
     total: mp.recommendedWorksCount || 0,
   }
 
@@ -141,14 +139,8 @@ const MPDetail = () => {
   const showWarning =
     (mp.totalExpenditure || 0) > 0 &&
     Math.max(inProgressPayments, 0) / (mp.totalExpenditure || 0) > 0.5
-  const utilizationTooltip =
-    mp.utilizationDefinition === 'vendor_expenditure_legacy'
-      ? 'Legacy snapshot: recorded vendor expenditure divided by allocation. Recommendation-based utilization is being refreshed.'
-      : 'MoSPI defines MP fund utilization as recommended amount divided by allocated amount. Vendor-payment expenditure is a separate metric.'
-  const utilizationLabel =
-    mp.utilizationDefinition === 'vendor_expenditure_legacy'
-      ? 'Expenditure Rate'
-      : 'Fund Utilization'
+  const isLegacy = mp.utilizationDefinition === 'vendor_expenditure_legacy'
+  const utilizationLabel = isLegacy ? 'Expenditure rate' : 'Fund utilization'
 
   // Canonicalize URL to slug when user lands on bare id (ensure hooks are before any early returns)
   useEffect(() => {
@@ -177,10 +169,21 @@ const MPDetail = () => {
         } catch {
           /* ignore */
         }
-        navigate(`/mplads/mps/${human}`.replace(/-+/g, '-'), { replace: true })
+        // Keep ?tab= (and any other query) when swapping the id for the readable slug.
+        navigate(`/mplads/mps/${human}`.replace(/-+/g, '-') + location.search, { replace: true })
       }
     }
-  }, [mpId, mp, mpLoading, navigate, idInParam, bareId, resolvedIdFromSlug, filters?.lsTerm])
+  }, [
+    mpId,
+    mp,
+    mpLoading,
+    navigate,
+    idInParam,
+    bareId,
+    resolvedIdFromSlug,
+    filters?.lsTerm,
+    location.search,
+  ])
 
   // Resolve slug -> id when URL has no id
   useEffect(() => {
@@ -262,628 +265,375 @@ const MPDetail = () => {
 
   if (ambiguousMatches && ambiguousMatches.length > 1 && !effectiveId) {
     return (
-      <div className="mp-detail-page">
-        <div className="mp-detail-header">
-          <Link to="/mplads/mps" className="back-link">
-            <FiArrowLeft />
-            Back to All MPs
-          </Link>
-          <div className="mp-title-section">
-            <div className="mp-title-info">
-              <h1>Multiple matches found</h1>
-              <div className="mp-basic-info">
-                <div className="info-item">
-                  <span>Please choose the correct member:</span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-        <div className="performance-summary" style={{ marginTop: 16 }}>
-          <div className="performance-cards">
-            {ambiguousMatches.map(m => {
-              const slug = normalizeMPSlug(
-                m.canonicalSlug || buildMPSlugHuman(m, { lsTerm: m.lsTerm })
-              )
-              const id = m._id || m.id
-              return (
+      <div className="w-full min-w-0">
+        <BackLink to="/mplads/mps">Back to All MPs</BackLink>
+        <PageHeader
+          title="Multiple matches found"
+          description="Please choose the correct member:"
+        />
+        <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {ambiguousMatches.map(m => {
+            const slug = normalizeMPSlug(
+              m.canonicalSlug || buildMPSlugHuman(m, { lsTerm: m.lsTerm })
+            )
+            const id = m._id || m.id
+            return (
+              <li key={id}>
                 <Link
-                  key={id}
                   to={`/mplads/mps/${encodeURIComponent(slug)}`}
-                  className="performance-card"
-                  style={{ textDecoration: 'none' }}
+                  className="block h-full rounded-xl border bg-card p-4 transition-colors hover:border-primary/40"
                 >
-                  <h4 style={{ marginBottom: 8 }}>{m.mpName || m.name}</h4>
-                  <div className="performance-details">
-                    <div className="detail-row">
-                      <span>House</span>
-                      <span>{m.house || '—'}</span>
-                    </div>
-                    <div className="detail-row">
-                      <span>Constituency</span>
-                      <span>{m.constituency || '—'}</span>
-                    </div>
-                    <div className="detail-row">
-                      <span>State</span>
-                      <span>{m.state || '—'}</span>
-                    </div>
-                  </div>
+                  <h2 className="mb-2 font-sans text-base font-semibold">{m.mpName || m.name}</h2>
+                  <DetailRows
+                    rows={[
+                      { label: 'House', value: m.house || '—' },
+                      { label: 'Constituency', value: m.constituency || '—' },
+                      { label: 'State', value: m.state || '—' },
+                    ]}
+                  />
                 </Link>
-              )
-            })}
-          </div>
-        </div>
+              </li>
+            )
+          })}
+        </ul>
       </div>
     )
   }
 
   if (mpLoading || (!effectiveId && resolvingSlug)) {
     return (
-      <div className="mp-detail-page">
-        {/* Header skeleton */}
-        <div className="mp-detail-header">
-          <SkeletonLoader type="text" width="120px" height="40px" className="inline" />
-
-          <div className="mp-title-section">
-            <SkeletonLoader type="text" width="80px" height="80px" className="inline" />
-            <div className="mp-title-info">
-              <SkeletonLoader type="text" width="250px" height="2rem" />
-              <SkeletonLoader type="text" width="180px" height="1rem" />
-              <SkeletonLoader type="text" width="100px" height="1rem" />
-            </div>
+      <div className="w-full min-w-0" aria-busy="true">
+        <Skeleton className="mb-4 h-4 w-32" />
+        <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:justify-between">
+          <div className="space-y-2">
+            <Skeleton className="h-8 w-64 max-w-full" />
+            <Skeleton className="h-4 w-48" />
           </div>
+          <Skeleton className="h-10 w-72 max-w-full" />
         </div>
-
-        {/* Stats skeleton - match desktop grid */}
-        <div className="mp-summary-stats">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <SkeletonLoader key={i} type="stat" />
-          ))}
-        </div>
-
-        {/* Tab buttons skeleton */}
-        <div className="mp-tabs">
-          {Array.from({ length: 3 }).map((_, i) => (
-            <SkeletonLoader key={i} type="text" width="100px" height="40px" className="inline" />
-          ))}
-        </div>
-
-        {/* Content skeleton - reuse desktop containers */}
-        <div className="mp-content">
-          <div className="overview-section">
-            <div className="overview-grid">
-              <div className="chart-container">
-                <SkeletonLoader type="text" width="200px" height="1.5rem" />
-                <SkeletonLoader type="chart" />
-              </div>
-
-              <div className="projects-overview">
-                <SkeletonLoader type="text" width="180px" height="1.5rem" />
-                <div className="project-stats-grid">
-                  {Array.from({ length: 4 }).map((_, i) => (
-                    <SkeletonLoader key={i} type="stat" />
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            <div className="performance-summary">
-              <div className="performance-cards">
-                <SkeletonLoader type="card" />
-                <SkeletonLoader type="card" />
-              </div>
-            </div>
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
+          <div className="space-y-4">
+            <Skeleton className="h-20 rounded-xl" />
+            <Skeleton className="h-40 rounded-xl" />
           </div>
+          <Skeleton className="h-64 rounded-xl" />
         </div>
+        <Skeleton className="mt-6 h-10 w-72 max-w-full" />
+        <LoadingState label="Loading MP details…" />
       </div>
     )
   }
 
   if (mpError || !mp || typeof mp !== 'object' || (!mp.mpName && !mp.name)) {
     return (
-      <div className="mp-detail-error">
-        <div className="error-content">
-          <h2>MP Not Found</h2>
-          <p>The MP you're looking for could not be found or may have been removed.</p>
-          <Link to="/mplads/mps" className="back-link">
-            <FiArrowLeft />
-            Back to All MPs
-          </Link>
-        </div>
+      <div className="w-full min-w-0">
+        <Seo {...buildMpNotFoundSeo(mpId)} />
+        <BackLink to="/mplads/mps">Back to All MPs</BackLink>
+        <EmptyState
+          className="mt-2"
+          icon={<CircleAlert aria-hidden="true" />}
+          title={<span className="font-display text-2xl font-semibold">MP Not Found</span>}
+          description="The MP you're looking for could not be found or may have been removed."
+          action={
+            <Button asChild variant="outline">
+              <Link to="/mplads/mps">Browse MPs</Link>
+            </Button>
+          }
+        />
       </div>
     )
   }
 
+  // Canonical URL always uses the human slug for the MP's own house/term, even when the
+  // page was reached through a bare id or an id-suffixed slug.
+  const canonicalSlug = normalizeMPSlug(
+    buildMPSlugHuman(mp, { lsTerm: mp.lsTerm || effectiveLsTerm || undefined })
+  )
+
+  const name = mp.name || mp.mpName
+  const allocated = mp.allocatedAmount || mp.totalAllocated || 0
+  const spent = mp.totalExpenditure || 0
+  const utilization = mp.utilizationPercentage || 0
+  const expenditureRate = isLegacy
+    ? mp.expenditurePercentage || utilization
+    : mp.expenditurePercentage || 0
+  const recommended = Number(mp.totalRecommendedAmount) || 0
+  const remaining = allocated - spent
+  const isLokSabha = /lok/i.test(String(mp.house || ''))
+  const lsTerm = mp.lsTerm || effectiveLsTerm
+  const houseLabel = isLokSabha && lsTerm ? `${ordinal(Number(lsTerm))} Lok Sabha` : mp.house
+
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.origin + location.pathname)
+      showSuccessToast('Link copied')
+    } catch {
+      showErrorToast('Unable to copy link')
+    }
+  }
+
+  const utilizationInfo = <UtilizationInfo isLegacy={isLegacy} label={utilizationLabel} />
+  const paidOnCompleted = mp.completedWorksValue || mp.totalCompletedAmount
+
   return (
-    <div className="mp-detail-page">
-      <div className="mp-detail-header">
-        <Link to="/mplads/mps" className="back-link">
-          <FiArrowLeft />
-          Back to All MPs
-        </Link>
+    <div className="w-full min-w-0">
+      <Seo {...buildMpSeo(mp, { slug: canonicalSlug })} />
 
-        <div className="mp-title-section">
-          <div className="mp-avatar-large">
-            <FiUser />
-          </div>
-          <div className="mp-title-info">
-            <h1>{mp.name || mp.mpName}</h1>
-            <div className="mp-basic-info">
-              <div className="info-item">
-                <FiMapPin />
-                <span>
-                  {mp.constituency}, {mp.state}
-                </span>
-              </div>
-              <div className="info-item">
-                <span className="house-badge-large">{mp.house}</span>
-              </div>
-            </div>
-          </div>
-          <div className="mp-header-actions">
-            <Button
-              variant="outline"
-              className="action-btn gap-2"
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(window.location.origin + location.pathname)
-                  showSuccessToast('Link copied')
-                } catch {
-                  showErrorToast('Unable to copy link')
-                }
-              }}
-              title="Copy link"
-            >
-              <FiCopy />
-              <span>Copy Link</span>
+      <EntityHeader
+        back={{ to: '/mplads/mps', label: 'Back to All MPs' }}
+        title={name}
+        subtitle={[titleCase(mp.constituency), mp.state].filter(Boolean).join(' · ')}
+        badges={houseLabel ? <Badge variant="primary">{houseLabel}</Badge> : null}
+        actions={
+          <>
+            <Button variant="outline" className="gap-2" onClick={copyLink} title="Copy link">
+              <Copy className="h-4 w-4" aria-hidden="true" />
+              Copy Link
             </Button>
-            <Link to="/mplads/compare" className="action-btn secondary" title="Compare MPs">
-              <FiBarChart2 />
-              <span>Compare</span>
-            </Link>
+            <Button asChild variant="outline" className="gap-2">
+              <Link to="/mplads/compare" title="Compare MPs">
+                <BarChart3 className="h-4 w-4" aria-hidden="true" />
+                Compare
+              </Link>
+            </Button>
             <ExportMPsDetailAsPdf mpData={mp} />
-          </div>
-        </div>
+          </>
+        }
+      />
 
-        <div className="mp-summary-stats">
-          <div className="summary-stat-card allocated">
-            <div className="stat-icon-wrapper">
-              <FiDollarSign className="summary-stat-icon" />
-            </div>
-            <div className="stat-content">
-              <div className="stat-value">
-                {formatINRCompact(mp.allocatedAmount || mp.totalAllocated || 0, {
-                  includeRupeeSymbol: true,
-                })}
-              </div>
-              <div className="stat-label">Total Allocated</div>
-              <div className="stat-subtitle">Budget assigned to MP</div>
-            </div>
-          </div>
-
-          <div className="summary-stat-card utilization">
-            <div className="stat-icon-wrapper">
-              <FiTrendingUp className="summary-stat-icon" />
-            </div>
-            <div className="stat-content">
-              <div
-                className={`stat-value utilization-${getUtilizationClass(mp.utilizationPercentage || 0)}`}
-              >
-                {(mp.utilizationPercentage || 0).toFixed(1)}%
-              </div>
-              <div className="stat-label">
-                {mp.utilizationDefinition === 'vendor_expenditure_legacy'
-                  ? 'Expenditure Rate'
-                  : 'Fund Utilization'}{' '}
-                <InfoTooltip
-                  content={
-                    mp.utilizationDefinition === 'vendor_expenditure_legacy'
-                      ? 'Legacy snapshot: recorded vendor expenditure divided by allocation. Recommendation-based utilization is being refreshed.'
-                      : 'MoSPI defines MP fund utilization as recommended amount divided by allocated amount. Vendor-payment expenditure is a separate metric.'
-                  }
-                  position="top"
-                  size="small"
-                />
-              </div>
-              <div className="stat-subtitle">
-                {mp.utilizationDefinition === 'vendor_expenditure_legacy'
-                  ? `${(mp.expenditurePercentage || mp.utilizationPercentage || 0).toFixed(1)}% recorded expenditure rate • recommendation metrics refreshing`
-                  : `${formatCurrency(mp.totalRecommendedAmount || 0)} recommended • ${(mp.expenditurePercentage || 0).toFixed(1)}% recorded expenditure rate`}
-              </div>
-            </div>
-          </div>
-
-          <div className="summary-stat-card works">
-            <div className="stat-icon-wrapper">
-              <FiCheckCircle className="summary-stat-icon" />
-            </div>
-            <div className="stat-content">
-              <div className="stat-value">
-                {formatNumber(mp.completedWorksCount || projectStats.completed)}
-              </div>
-              <div className="stat-label">Works Completed</div>
-              <div className="stat-subtitle">
-                out of {formatNumber(mp.recommendedWorksCount || 0)} recommended
-              </div>
-            </div>
-          </div>
-
-          <div className="summary-stat-card success">
-            <div className="stat-icon-wrapper">
-              <FiTarget className="summary-stat-icon" />
-            </div>
-            <div className="stat-content">
-              <div
-                className={`stat-value ${completionRate >= 70 ? 'high' : completionRate >= 50 ? 'medium' : 'low'}`}
-              >
-                {completionRate.toFixed(1)}%
-              </div>
-              <div className="stat-label">Completion Rate</div>
-              <div className="stat-subtitle">Project completion ratio</div>
-            </div>
-          </div>
-        </div>
-
-        {showWarning && (
-          <div className="mp-payment-warning">
-            <div className="warning-content">
-              <FiAlertTriangle className="warning-icon" />
-              <div className="warning-text">
-                <span className="warning-amount">
-                  {formatINRCompact(inProgressPayments, { includeRupeeSymbol: true })}
+      <KeyFigures
+        utilization={utilization}
+        gaugeLabel={utilizationLabel}
+        gaugeInfo={utilizationInfo}
+        stats={[
+          {
+            label: 'MP fund allocated',
+            value: <Amount value={allocated} />,
+            hint: 'Budget assigned to MP',
+          },
+          {
+            label: 'Recommended for works',
+            value: <Amount value={recommended > 0 ? recommended : null} fallback="Not reported" />,
+            hint: isLegacy
+              ? 'Recommendation metrics refreshing'
+              : `${utilization.toFixed(1)}% of MP fund`,
+          },
+          {
+            label: 'Spent',
+            value: <Amount value={spent} />,
+            hint: `${expenditureRate.toFixed(1)}% recorded expenditure rate`,
+          },
+          {
+            label: 'Works completed',
+            value: (
+              <>
+                {formatCount(projectStats.completed)}
+                <span className="text-sm font-normal text-muted-foreground">
+                  {' '}
+                  of {formatCount(projectStats.total)}
                 </span>
-                <span className="warning-message">paid on works not yet marked complete</span>
-              </div>
-              <InfoTooltip
-                content="This indicates funds have been disbursed but corresponding completed works haven't been fully recorded. This may represent works in progress or reporting gaps."
-                position="left"
-                size="medium"
+              </>
+            ),
+            hint: `${completionRate.toFixed(1)}% completion rate`,
+          },
+        ]}
+      >
+        <Section title="Progress at a glance">
+          <div className="space-y-3">
+            <ProgressRow label={utilizationLabel} value={utilization} addon={utilizationInfo} />
+            {!isLegacy && <ProgressRow label="Expenditure rate (spent)" value={expenditureRate} />}
+            <ProgressRow label="Works completed" value={completionRate} />
+          </div>
+        </Section>
+      </KeyFigures>
+
+      {showWarning && (
+        <div className="mt-4 flex items-start gap-2 rounded-xl border border-level-medium/30 bg-level-medium-bg px-4 py-3 text-sm">
+          <CircleAlert
+            className="mt-0.5 h-4 w-4 shrink-0 text-level-medium-fg"
+            aria-hidden="true"
+          />
+          <p className="min-w-0 flex-1">
+            <Amount value={inProgressPayments} className="font-semibold" /> paid on works not yet
+            marked complete
+          </p>
+          <InfoTooltip
+            label="About payments on works not yet complete"
+            content="This indicates funds have been disbursed but corresponding completed works haven't been fully recorded. This may represent works in progress or reporting gaps."
+          />
+        </div>
+      )}
+
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="mt-6">
+        <TabsList aria-label="MP details">
+          <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="projects">Projects</TabsTrigger>
+          <TabsTrigger value="payments">Payments</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="overview">
+          <div className="grid gap-4 md:grid-cols-2">
+            <Section title="How much has this MP spent">
+              <DetailRows
+                rows={[
+                  { label: 'Allocated amount', value: <Amount value={allocated} format="exact" /> },
+                  {
+                    label: 'Recommended amount',
+                    value: (
+                      <Amount
+                        value={recommended > 0 ? recommended : null}
+                        format="exact"
+                        fallback="Not reported"
+                      />
+                    ),
+                  },
+                  { label: 'Recorded expenditure', value: <Amount value={spent} format="exact" /> },
+                  {
+                    label: 'Remaining balance',
+                    value: <Amount value={remaining} format="exact" />,
+                  },
+                  {
+                    label: (
+                      <>
+                        {utilizationLabel}
+                        {utilizationInfo}
+                      </>
+                    ),
+                    value: <LevelValue value={utilization} />,
+                    strong: true,
+                  },
+                ]}
               />
-            </div>
+            </Section>
+            <Section title="Works">
+              <DetailRows
+                rows={[
+                  { label: 'Total projects (recommended)', value: formatCount(projectStats.total) },
+                  { label: 'Completed', value: formatCount(projectStats.completed) },
+                  { label: 'In progress', value: formatCount(projectStats.ongoing) },
+                  {
+                    label: 'Completion rate',
+                    value: <LevelValue value={completionRate} />,
+                    strong: true,
+                  },
+                ]}
+              />
+              <div className="mt-4">
+                <Button size="sm" variant="outline" onClick={() => setActiveTab('projects')}>
+                  See all projects
+                </Button>
+              </div>
+            </Section>
           </div>
-        )}
-      </div>
+        </TabsContent>
 
-      <div className="mp-tabs">
-        <Button
-          variant="ghost"
-          className={`tab-btn ${activeTab === 'overview' ? 'active' : ''}`}
-          onClick={() => setActiveTab('overview')}
-        >
-          Overview
-        </Button>
-        <Button
-          variant="ghost"
-          className={`tab-btn ${activeTab === 'projects' ? 'active' : ''}`}
-          onClick={() => setActiveTab('projects')}
-        >
-          Projects
-        </Button>
-        <Button
-          variant="ghost"
-          className={`tab-btn ${activeTab === 'financial' ? 'active' : ''}`}
-          onClick={() => setActiveTab('financial')}
-        >
-          Financial Details
-        </Button>
-      </div>
-
-      <div className="mp-content">
-        {activeTab === 'overview' && (
-          <div className="overview-section">
-            <div className="overview-grid">
-              <div className="chart-container">
-                <h3>
-                  {utilizationLabel}{' '}
-                  <InfoTooltip content={utilizationTooltip} position="top" size="small" />
-                </h3>
-                <FundUtilizationGauge
-                  utilization={mp.utilizationPercentage || 0}
-                  title={`${mp.name || mp.mpName} ${utilizationLabel}`}
-                />
-              </div>
-
-              <div className="projects-overview">
-                <h3>Projects Overview</h3>
-                <div className="project-stats-grid">
-                  <div className="project-stat-card completed">
-                    <div className="stat-icon-container">
-                      <FiCheckCircle />
-                    </div>
-                    <div className="stat-content">
-                      <span className="stat-number">{projectStats.completed}</span>
-                      <span className="stat-description">Completed Projects</span>
-                    </div>
-                  </div>
-
-                  <div className="project-stat-card ongoing">
-                    <div className="stat-icon-container">
-                      <FiTrendingUp />
-                    </div>
-                    <div className="stat-content">
-                      <span className="stat-number">{projectStats.ongoing}</span>
-                      <span className="stat-description">Ongoing Projects</span>
-                    </div>
-                  </div>
-
-                  <div className="project-stat-card recommended">
-                    <div className="stat-icon-container">
-                      <FiTarget />
-                    </div>
-                    <div className="stat-content">
-                      <span className="stat-number">{projectStats.recommended}</span>
-                      <span className="stat-description">Recommended Projects</span>
-                    </div>
-                  </div>
-
-                  <div className="project-stat-card total">
-                    <div className="stat-icon-container">
-                      <FiUsers />
-                    </div>
-                    <div className="stat-content">
-                      <span className="stat-number">{projectStats.total}</span>
-                      <span className="stat-description">Total Projects</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="performance-summary">
-              <h3>Performance Summary</h3>
-              <div className="performance-cards">
-                <Card className="performance-card">
-                  <CardHeader>
-                    <CardTitle>Financial Performance</CardTitle>
-                  </CardHeader>
-                  <CardContent>
-                    <div className="performance-details">
-                      <div className="detail-row">
-                        <span>Allocated Amount:</span>
-                        <span className="amount">
-                          {formatCurrency(mp.allocatedAmount || mp.totalAllocated)}
-                        </span>
-                      </div>
-                      <div className="detail-row">
-                        <span>Recorded Expenditure:</span>
-                        <span className="amount">{formatCurrency(mp.totalExpenditure)}</span>
-                      </div>
-                      <div className="detail-row">
-                        <span>Remaining Balance:</span>
-                        <span className="amount">
-                          {formatCurrency(
-                            (mp.allocatedAmount || mp.totalAllocated || 0) -
-                              (mp.totalExpenditure || 0)
-                          )}
-                        </span>
-                      </div>
-                      <div className="detail-row highlight">
-                        <span>
-                          {utilizationLabel}{' '}
-                          <InfoTooltip content={utilizationTooltip} position="top" size="small" />
-                        </span>
-                        <span
-                          className={`percentage utilization-${getUtilizationClass(mp.utilizationPercentage || 0)}`}
-                        >
-                          {(mp.utilizationPercentage || 0).toFixed(1)}%
-                        </span>
-                      </div>
-                      <div className="detail-row">
-                        <span>Works Completed:</span>
-                        <span className="percentage">{mp.completedWorksCount || 0}</span>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-
-                <Card className="performance-card">
-                  <CardHeader>
-                    <CardTitle>Project Delivery</CardTitle>
-                  </CardHeader>
-                  <CardContent>
-                    <div className="performance-details">
-                      <div className="detail-row">
-                        <span>Total Projects:</span>
-                        <span className="count">{projectStats.total}</span>
-                      </div>
-                      <div className="detail-row">
-                        <span>Completed:</span>
-                        <span className="count completed">{projectStats.completed}</span>
-                      </div>
-                      <div className="detail-row">
-                        <span>In Progress:</span>
-                        <span className="count ongoing">{projectStats.ongoing}</span>
-                      </div>
-                      <div className="detail-row highlight">
-                        <span>Completion Rate:</span>
-                        <span
-                          className={`percentage ${completionRate >= 70 ? 'high' : completionRate >= 50 ? 'medium' : 'low'}`}
-                        >
-                          {completionRate.toFixed(1)}%
-                        </span>
-                      </div>
-                      <div className="detail-row">
-                        <span>
-                          {utilizationLabel}{' '}
-                          <InfoTooltip content={utilizationTooltip} position="top" size="small" />
-                        </span>
-                        <span
-                          className={`percentage ${(mp.utilizationPercentage || 0) >= 70 ? 'high' : (mp.utilizationPercentage || 0) >= 40 ? 'medium' : 'low'}`}
-                        >
-                          {(mp.utilizationPercentage || 0).toFixed(1)}%
-                        </span>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {activeTab === 'projects' && (
-          <div className="projects-section">
-            <h3>Projects by {mp.name || mp.mpName}</h3>
+        <TabsContent value="projects">
+          <Section card={false} aria-label={`Projects by ${name}`}>
             {worksLoading ? (
-              <div className="loading">Loading projects data...</div>
+              <LoadingState label="Loading projects data..." />
             ) : works.length > 0 ? (
               <ProjectListing
                 mpId={effectiveId}
-                mpName={mp.name || mp.mpName}
+                mpName={name}
                 showFiltersDefault={true}
                 mpSummary={{
                   completedWorksCount: mp.completedWorksCount,
                   recommendedWorksCount: mp.recommendedWorksCount,
-                  completedWorksValue: mp.completedWorksValue || mp.totalCompletedAmount,
+                  completedWorksValue: paidOnCompleted,
                   totalRecommendedAmount: mp.totalRecommendedAmount,
                   totalExpenditure: mp.totalExpenditure,
                 }}
               />
             ) : (
-              <div className="no-data">No project data available for this MP.</div>
+              <EmptyState title="No project data available for this MP." />
             )}
+          </Section>
+        </TabsContent>
+
+        <TabsContent value="payments">
+          <div className="grid gap-4 md:grid-cols-2">
+            <Section title="Fund allocation">
+              <DetailRows
+                rows={[
+                  {
+                    label: 'Initial allocation',
+                    value: <Amount value={allocated} format="exact" />,
+                  },
+                  { label: 'Total expenditure', value: <Amount value={spent} format="exact" /> },
+                  {
+                    label: 'Remaining balance',
+                    value: <Amount value={remaining} format="exact" />,
+                    strong: true,
+                  },
+                ]}
+              />
+            </Section>
+            <Section title="Payments made">
+              <DetailRows
+                rows={[
+                  {
+                    label: 'Recorded expenditure rate',
+                    value: <Percent value={expenditureRate} />,
+                  },
+                  ...(paidOnCompleted
+                    ? [
+                        {
+                          label: 'Paid on completed works',
+                          value: <Amount value={paidOnCompleted} format="exact" />,
+                        },
+                      ]
+                    : []),
+                  {
+                    label: 'Paid on works not yet marked complete',
+                    value: <Amount value={Math.max(inProgressPayments, 0)} format="exact" />,
+                  },
+                  {
+                    label: 'Average per project',
+                    value: (
+                      <Amount
+                        value={projectStats.total > 0 ? spent / projectStats.total : 0}
+                        format="exact"
+                      />
+                    ),
+                  },
+                  {
+                    label: (
+                      <>
+                        {utilizationLabel}
+                        {utilizationInfo}
+                      </>
+                    ),
+                    value: <Percent value={utilization} digits={2} />,
+                  },
+                  { label: 'Works completed', value: formatCount(projectStats.completed) },
+                ]}
+              />
+            </Section>
           </div>
-        )}
-
-        {activeTab === 'financial' && (
-          <div className="financial-section">
-            <h3>Financial Breakdown</h3>
-            <div className="financial-details-grid">
-              <Card className="financial-card">
-                <CardHeader>
-                  <CardTitle>Fund Allocation</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <div className="financial-items">
-                    <div className="financial-item">
-                      <span className="item-label">Initial Allocation</span>
-                      <span className="item-value">
-                        {formatCurrency(mp.allocatedAmount || mp.totalAllocated)}
-                      </span>
-                    </div>
-                    <div className="financial-item">
-                      <span className="item-label">Total Expenditure</span>
-                      <span className="item-value">{formatCurrency(mp.totalExpenditure)}</span>
-                    </div>
-                    <div className="financial-item total">
-                      <span className="item-label">Remaining Balance</span>
-                      <span className="item-value">
-                        {formatCurrency(
-                          (mp.allocatedAmount || mp.totalAllocated || 0) -
-                            (mp.totalExpenditure || 0)
-                        )}
-                      </span>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-
-              <Card className="financial-card">
-                <CardHeader>
-                  <CardTitle>Utilization Metrics</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <div className="financial-items">
-                    <div className="financial-item">
-                      <span className="item-label">
-                        {utilizationLabel}{' '}
-                        <InfoTooltip content={utilizationTooltip} position="top" size="small" />
-                      </span>
-                      <span
-                        className={`item-value utilization-${getUtilizationClass(mp.utilizationPercentage || 0)}`}
-                      >
-                        {(mp.utilizationPercentage || 0).toFixed(2)}%
-                      </span>
-                    </div>
-                    <div className="financial-item">
-                      <span className="item-label">Works Completed</span>
-                      <span className="item-value">{mp.completedWorksCount || 0}</span>
-                    </div>
-                    <div className="financial-item">
-                      <span className="item-label">Average per Project</span>
-                      <span className="item-value">
-                        {formatCurrency(
-                          projectStats.total > 0
-                            ? (mp.totalExpenditure || 0) / projectStats.total
-                            : 0
-                        )}
-                      </span>
-                    </div>
-                    <div className="financial-item">
-                      <span className="item-label">Completion Rate</span>
-                      <span
-                        className={`item-value ${completionRate >= 70 ? 'high' : completionRate >= 50 ? 'medium' : 'low'}`}
-                      >
-                        {completionRate.toFixed(1)}%
-                      </span>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-
-              <Card className="financial-card full-width">
-                <CardHeader>
-                  <CardTitle>Performance Indicators</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <div className="indicators-grid">
-                    <div className="indicator">
-                      <div className="indicator-header">
-                        <span>
-                          {utilizationLabel}{' '}
-                          <InfoTooltip content={utilizationTooltip} position="top" size="small" />
-                        </span>
-                        <span
-                          className={`indicator-status utilization-${getUtilizationClass(mp.utilizationPercentage || 0)}`}
-                        >
-                          {(mp.utilizationPercentage || 0) >= 70
-                            ? 'Excellent'
-                            : (mp.utilizationPercentage || 0) >= 40
-                              ? 'Good'
-                              : (mp.utilizationPercentage || 0) >= 20
-                                ? 'Average'
-                                : 'Poor'}
-                        </span>
-                      </div>
-                      <div className="indicator-bar">
-                        <div
-                          className={`indicator-fill utilization-${getUtilizationClass(mp.utilizationPercentage || 0)}`}
-                          style={{ width: `${Math.min(mp.utilizationPercentage || 0, 100)}%` }}
-                        ></div>
-                      </div>
-                    </div>
-
-                    <div className="indicator">
-                      <div className="indicator-header">
-                        <span>Project Completion</span>
-                        <span
-                          className={`indicator-status ${completionRate >= 70 ? 'high' : completionRate >= 50 ? 'medium' : 'low'}`}
-                        >
-                          {completionRate >= 70
-                            ? 'Excellent'
-                            : completionRate >= 50
-                              ? 'Good'
-                              : completionRate >= 30
-                                ? 'Average'
-                                : 'Poor'}
-                        </span>
-                      </div>
-                      <div className="indicator-bar">
-                        <div
-                          className={`indicator-fill ${completionRate >= 70 ? 'utilization-high' : completionRate >= 50 ? 'utilization-medium' : 'utilization-low'}`}
-                          style={{ width: `${Math.min(completionRate, 100)}%` }}
-                        ></div>
-                      </div>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            </div>
-          </div>
-        )}
-      </div>
+          <p className="mt-4 text-sm text-muted-foreground">
+            To see each payment for a work, open{' '}
+            <button
+              type="button"
+              className="rounded font-medium text-primary underline-offset-4 hover:underline"
+              onClick={() => setActiveTab('projects')}
+            >
+              Projects
+            </button>{' '}
+            and choose <span className="font-medium text-foreground">Payments</span> on that work.
+          </p>
+        </TabsContent>
+      </Tabs>
     </div>
   )
 }
+
+// Percentage coloured by the shared utilization levels, with the level name for
+// people who can't tell the colours apart.
+const LevelValue = ({ value }: { value: number }) => (
+  <span className="inline-flex items-center gap-2">
+    <UtilizationBadge value={value} className="hidden sm:inline-flex" />
+    <span className={toneText[getUtilizationLevel(value)]}>{value.toFixed(1)}%</span>
+  </span>
+)
 
 export default MPDetail

@@ -1,63 +1,48 @@
 import { useOverview, useMPSummary, useStateSummary } from '../../../hooks/useApi'
-import {
-  FiUsers,
-  FiCheckCircle,
-  FiBarChart2,
-  FiPieChart,
-  FiActivity,
-  FiAlertTriangle,
-  FiFileText,
-} from 'react-icons/fi'
-import { BiHourglass } from 'react-icons/bi'
-import { IndianRupee } from 'lucide-react'
-import { useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import ProjectStatusCards from '../components/Dashboard/ProjectStatusCards'
 import SearchBar from '../components/Search/SearchBar'
 import InfoTooltip from '../components/Common/InfoTooltip'
 import ExportButton from '../components/Common/ExportButton'
-import SkeletonLoader from '../components/Common/SkeletonLoader'
-import LoadingState from '../components/Common/LoadingState'
-import ErrorDisplay from '../components/Common/ErrorDisplay'
 import CollapsibleSection from '../components/Common/CollapsibleSection'
-import './Dashboard.css'
-import { formatINRCompact } from '../../../utils/formatters'
+import ChartPlaceholder from '../components/Charts/ChartPlaceholder'
+import { Amount, formatAmount, formatCount, formatPercent } from '@/components/common/data'
+import ExportStatesListAsPdf from '../../../utils/exportStatesListAsPdf'
+import { getUtilizationLevel } from '@/utils/utilization'
 import { useFilters } from '../../../contexts/FilterContext'
 import { getPeriodLabel } from '../../../utils/lsTerm'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Skeleton } from '@/components/ui/skeleton'
+import {
+  ErrorState,
+  LoadingState,
+  PageHeader,
+  StatGroup,
+  type StatItem,
+} from '@/components/common/page'
+import Seo from '../../common/Seo'
+import { buildDashboardSeo } from '../../../utils/seoContent.js'
+
+const DASHBOARD_SEO = buildDashboardSeo()
 
 const StatePerformanceChart = lazy(() => import('../components/Charts/StatePerformanceChart'))
 const MPPersonalityChart = lazy(() => import('../components/Charts/MPPersonalityChart'))
 const StateAllocationChart = lazy(() => import('../components/Charts/StateAllocationChart'))
 
-const ChartSkeleton = ({ size = 'default' }: { size?: 'default' | 'large' }) => (
-  <div className={`chart-skeleton chart-skeleton--${size}`} aria-hidden="true">
-    <SkeletonLoader type="chart" />
-  </div>
-)
+// Placeholder heights match the charts they stand in for, so nothing below them jumps.
+const PERFORMANCE_CHART_HEIGHT = 420
+const PERSONALITY_CHART_HEIGHT = 520
+const ALLOCATION_CHART_HEIGHT = 560
 
 const ProjectStatusSkeleton = () => (
-  <div className="project-status-skeleton" aria-hidden="true">
-    <SkeletonLoader width="min(16rem, 60%)" height="1.5rem" />
-    <div className="project-status-skeleton__grid">
-      {[1, 2, 3].map(item => (
-        <div className="project-status-skeleton__card" key={item}>
-          <div className="project-status-skeleton__header">
-            <SkeletonLoader width="4rem" height="4rem" />
-            <SkeletonLoader width="4rem" height="1.5rem" />
-          </div>
-          <SkeletonLoader width="45%" height="1rem" />
-          <SkeletonLoader width="55%" height="2rem" />
-          <SkeletonLoader width="70%" height="1rem" />
-        </div>
-      ))}
-    </div>
+  <div className="space-y-3" aria-hidden="true">
+    <Skeleton className="h-5 w-48" />
+    <Skeleton className="h-24 w-full rounded-xl" />
   </div>
 )
 
 const Dashboard = () => {
-  const navigate = useNavigate()
   const [chartsReady, setChartsReady] = useState(false)
   const chartsSectionRef = useRef<HTMLDivElement | null>(null)
 
@@ -123,164 +108,131 @@ const Dashboard = () => {
 
   const overview = data?.data || {}
   const isInitialOverviewLoading = isLoading && !data
+  const isLegacyUtilization = overview.utilizationDefinition === 'vendor_expenditure_legacy'
 
-  // Removed unused formatCurrency function
+  const hint = (text: string) => <span className="block leading-snug">{text}</span>
+  const tip = (label: string, content: string) => (
+    <InfoTooltip content={content} label={`About ${label}`} position="top" size="small" />
+  )
 
-  const formatNumber = num => {
-    return new Intl.NumberFormat('en-IN').format(num || 0)
-  }
-
-  const metrics = [
+  const metrics: StatItem[] = [
     {
-      title: 'Total Allocated',
-      value: formatINRCompact(overview.totalAllocated),
-      icon: <IndianRupee size={20} />,
-      color: 'blue',
-      description: 'Total funds allocated to MPs',
+      label: 'Total allocated',
+      value: <Amount value={overview.totalAllocated || 0} />,
+      hint: hint('Total funds allocated to MPs'),
     },
     {
-      title: 'Total Expenditure',
-      value: formatINRCompact(overview.totalExpenditure),
-      icon: <FiFileText />,
-      color: 'green',
-      description: 'Vendor expenditure recorded for completed and ongoing works',
+      label: 'Total expenditure',
+      value: <Amount value={overview.totalExpenditure || 0} />,
+      hint: hint('Vendor expenditure recorded for completed and ongoing works'),
     },
     {
-      title:
-        overview.utilizationDefinition === 'vendor_expenditure_legacy'
-          ? 'Expenditure Rate'
-          : 'Fund Utilization',
-      value: `${overview.utilizationPercentage?.toFixed(1) || 0}%`,
-      icon: <FiPieChart />,
-      color:
-        overview.utilizationPercentage > 70
-          ? 'green'
-          : overview.utilizationPercentage > 40
-            ? 'yellow'
-            : 'red',
-      description:
-        overview.utilizationDefinition === 'vendor_expenditure_legacy'
+      label: isLegacyUtilization ? 'Expenditure rate' : 'Fund utilization',
+      value: formatPercent(overview.utilizationPercentage || 0),
+      tone: isInitialOverviewLoading
+        ? undefined
+        : getUtilizationLevel(overview.utilizationPercentage),
+      hint: hint(
+        isLegacyUtilization
           ? 'Legacy snapshot: recorded expenditure as a share of allocation'
-          : 'Share of allocation recommended by MPs',
-      tooltip:
-        overview.utilizationDefinition === 'vendor_expenditure_legacy'
+          : 'Share of allocation recommended by MPs'
+      ),
+      labelAddon: tip(
+        'fund utilization',
+        isLegacyUtilization
           ? 'A recommendation-based utilization snapshot is being refreshed. This temporary value is recorded vendor expenditure divided by allocation.'
-          : 'MoSPI defines MP fund utilization as the total amount recommended by the MP divided by the allocated amount.',
+          : 'MoSPI defines MP fund utilization as the total amount recommended by the MP divided by the allocated amount.'
+      ),
     },
-    ...(overview.utilizationDefinition === 'vendor_expenditure_legacy'
+    ...(isLegacyUtilization
       ? []
       : [
           {
-            title: 'Expenditure Rate',
-            value: `${overview.expenditurePercentage?.toFixed(1) || 0}%`,
-            icon: <FiFileText />,
-            color: 'blue',
-            description: 'Vendor expenditure recorded as a share of allocation',
-            tooltip:
-              'This is recorded expenditure: recorded expenditure released for completed and ongoing works divided by allocation. It is separate from MP fund utilization.',
+            label: 'Expenditure rate',
+            value: formatPercent(overview.expenditurePercentage || 0),
+            hint: hint('Vendor expenditure recorded as a share of allocation'),
+            labelAddon: tip(
+              'expenditure rate',
+              'This is recorded expenditure: recorded expenditure released for completed and ongoing works divided by allocation. It is separate from MP fund utilization.'
+            ),
           },
         ]),
     {
-      title: 'Total MPs',
-      value: formatNumber(overview.totalMPs),
-      icon: <FiUsers />,
-      color: 'blue',
-      description: 'Number of MPs in the system',
-      tooltip:
-        'Includes current and recent MPs with active MPLADS projects. Count may exceed current parliamentary seats due to ongoing multi-year projects from previous terms.',
+      label: 'Total MPs',
+      value: formatCount(overview.totalMPs || 0),
+      hint: hint('Number of MPs in the system'),
+      labelAddon: tip(
+        'total MPs',
+        'Includes current and recent MPs with active MPLADS projects. Count may exceed current parliamentary seats due to ongoing multi-year projects from previous terms.'
+      ),
     },
     {
-      title: 'Works Completed',
-      value: `${formatNumber(overview.totalWorksCompleted)} (₹${formatINRCompact(overview.completedWorksValue)})`,
-      icon: <FiCheckCircle />,
-      color: 'green',
-      description: 'Total completed projects and their value',
+      label: 'Works completed',
+      value: formatCount(overview.totalWorksCompleted || 0),
+      hint: hint(
+        `Total completed projects, worth ${formatAmount(overview.completedWorksValue || 0)}`
+      ),
     },
     {
-      title: 'Works Pending',
-      value: formatNumber(overview.pendingWorks),
-      icon: <BiHourglass />,
-      color: 'orange',
-      description: 'Projects yet to be completed',
+      label: 'Works pending',
+      value: formatCount(overview.pendingWorks || 0),
+      hint: hint('Projects yet to be completed'),
     },
     {
-      title: 'ONGOING-WORK PAYMENTS',
-      value: formatINRCompact(overview.inProgressPayments || overview.totalInProgressPayments || 0),
-      icon: <FiAlertTriangle />,
-      color: 'red',
-      description: 'Vendor payments linked to works not yet marked complete',
-      tooltip:
-        'Amount paid to vendors for works that implementing agencies have not yet marked complete on the MoSPI portal.',
+      label: 'Ongoing-work payments',
+      value: (
+        <Amount value={overview.inProgressPayments || overview.totalInProgressPayments || 0} />
+      ),
+      hint: hint('Vendor payments linked to works not yet marked complete'),
+      labelAddon: tip(
+        'ongoing-work payments',
+        'Amount paid to vendors for works that implementing agencies have not yet marked complete on the MoSPI portal.'
+      ),
     },
-  ]
+  ].map(item =>
+    isInitialOverviewLoading
+      ? { ...item, value: <Skeleton className="my-1 h-5 w-24" aria-hidden="true" /> }
+      : item
+  )
 
   return (
-    <div className="dashboard">
-      <div className="dashboard-header">
-        <div className="dashboard-title-section">
-          <h1>MPLADS Dashboard</h1>
-          <p>Overview of Member of Parliament Local Area Development Scheme</p>
+    <div className="w-full">
+      <Seo {...DASHBOARD_SEO} />
+      <PageHeader
+        title="MPLADS Dashboard"
+        description="Overview of Member of Parliament Local Area Development Scheme"
+        actions={<ExportButton variant="dropdown" label="Export Data" data={data} />}
+      >
+        <div className="mt-4 max-w-xl">
+          <SearchBar placeholder="Search MPs, constituencies or states" />
         </div>
-
-        <div className="dashboard-controls">
-          <div className="dashboard-search">
-            <SearchBar placeholder="Search MPs or Constituencies..." />
-          </div>
-          <div className="dashboard-actions">
-            <ExportButton variant="dropdown" label="Export Data" data={data} />
-          </div>
-        </div>
-      </div>
+      </PageHeader>
 
       {error && !data ? (
-        <ErrorDisplay error={error} onRetry={refetch} title="Unable to load dashboard data" />
+        <ErrorState title="Unable to load dashboard data" onRetry={refetch} />
       ) : (
-        <>
-          <div className="metrics-grid" aria-busy={isInitialOverviewLoading}>
-            {metrics.map((metric, index) => (
-              <Card key={index} className={`metric-card metric-${metric.color}`}>
-                <div className="metric-icon">{metric.icon}</div>
-                <CardContent className="metric-content">
-                  <div className="metric-title-row">
-                    <h2
-                      className={`metric-title ${metric.title === 'Total MPs' ? 'preserve-case' : ''}`}
-                      style={{ fontSize: '1rem' }}
-                    >
-                      {metric.title}
-                    </h2>
-                    {metric.tooltip && (
-                      <InfoTooltip content={metric.tooltip} position="top" size="small" />
-                    )}
-                  </div>
-                  {isInitialOverviewLoading ? (
-                    <SkeletonLoader
-                      className="metric-value-skeleton"
-                      width="min(12rem, 80%)"
-                      height="1.7rem"
-                    />
-                  ) : (
-                    <p className="metric-value">{metric.value}</p>
-                  )}
-                  <p className="metric-description">{metric.description}</p>
-                  <p className="metric-period">{periodLabel}</p>
-                </CardContent>
-              </Card>
-            ))}
-          </div>
+        <div className="space-y-5">
+          <section aria-labelledby="national-totals" aria-busy={isInitialOverviewLoading}>
+            <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3">
+              <h2 id="national-totals" className="font-sans text-base font-semibold">
+                National totals
+              </h2>
+              <p className="text-xs text-muted-foreground">{periodLabel}</p>
+            </div>
+            <StatGroup items={metrics} className="sm:grid-cols-4 md:grid-cols-4 xl:grid-cols-4" />
+          </section>
 
-          {/* Visualization Charts Section with Progressive Disclosure */}
-          <div className="charts-section" ref={chartsSectionRef}>
+          {/* Charts load when they come near the screen (or once the browser is idle) */}
+          <div className="space-y-5" ref={chartsSectionRef}>
             <CollapsibleSection
               title="Key Metrics Overview"
               subtitle="Visual representation of MPLADS performance metrics"
-              icon={<FiBarChart2 />}
               defaultOpen={true}
-              className="dashboard-section"
             >
-              <div className="chart-row">
-                <div className="chart-container wip-chart">
+              <div className="grid min-w-0 gap-6 lg:grid-cols-2 lg:gap-8">
+                <div className="min-w-0">
                   {chartsReady ? (
-                    <Suspense fallback={<ChartSkeleton />}>
+                    <Suspense fallback={<ChartPlaceholder height={PERFORMANCE_CHART_HEIGHT} />}>
                       <StatePerformanceChart
                         data={stateData?.data}
                         isLoading={stateLoading}
@@ -289,16 +241,16 @@ const Dashboard = () => {
                       />
                     </Suspense>
                   ) : (
-                    <ChartSkeleton />
+                    <ChartPlaceholder height={PERFORMANCE_CHART_HEIGHT} />
                   )}
                 </div>
-                <div className="chart-container pie-chart">
+                <div className="min-w-0 border-t pt-6 lg:border-l lg:border-t-0 lg:pl-8 lg:pt-0">
                   {!chartsReady ? (
-                    <ChartSkeleton />
+                    <ChartPlaceholder height={PERSONALITY_CHART_HEIGHT} />
                   ) : mpLoading ? (
-                    <LoadingState type="chart" message="Loading MP data..." />
+                    <LoadingState label="Loading MP data…" />
                   ) : (
-                    <Suspense fallback={<ChartSkeleton />}>
+                    <Suspense fallback={<ChartPlaceholder height={PERSONALITY_CHART_HEIGHT} />}>
                       <MPPersonalityChart data={mpData?.data || []} />
                     </Suspense>
                   )}
@@ -309,14 +261,12 @@ const Dashboard = () => {
             <CollapsibleSection
               title="Project Status"
               subtitle="Track the progress of MPLADS projects across different stages"
-              icon={<FiActivity />}
               defaultOpen={true}
-              className="dashboard-section"
             >
-              <div className="chart-container full-width">
-                {isInitialOverviewLoading ? (
-                  <ProjectStatusSkeleton />
-                ) : (
+              {isInitialOverviewLoading ? (
+                <ProjectStatusSkeleton />
+              ) : (
+                <div className="[&>section]:my-0 [&_h3]:font-sans">
                   <ProjectStatusCards
                     data={{
                       totalRecommended: overview.totalWorksRecommended || 0,
@@ -324,107 +274,64 @@ const Dashboard = () => {
                       totalCompleted: overview.totalWorksCompleted || 0,
                     }}
                   />
-                )}
-              </div>
+                </div>
+              )}
             </CollapsibleSection>
 
             <CollapsibleSection
               title="State-wise Allocation"
               subtitle="Distribution of MPLADS funds across states and union territories"
-              icon={<FiPieChart />}
               defaultOpen={false}
-              className="dashboard-section"
             >
-              <div className="chart-container full-width">
-                {stateLoading ? (
-                  <LoadingState
-                    type="chart"
-                    message="Loading state allocation data..."
-                    size="large"
-                  />
-                ) : !chartsReady ? (
-                  <ChartSkeleton size="large" />
-                ) : (
-                  <Suspense fallback={<ChartSkeleton size="large" />}>
-                    <StateAllocationChart data={stateData?.data} />
-                  </Suspense>
-                )}
-              </div>
+              {stateLoading ? (
+                <LoadingState label="Loading state allocation data…" />
+              ) : !chartsReady ? (
+                <ChartPlaceholder height={ALLOCATION_CHART_HEIGHT} />
+              ) : (
+                <Suspense fallback={<ChartPlaceholder height={ALLOCATION_CHART_HEIGHT} />}>
+                  <StateAllocationChart data={stateData?.data} />
+                </Suspense>
+              )}
             </CollapsibleSection>
           </div>
 
-          <div className="dashboard-info">
-            <Card className="info-card">
-              <CardHeader>
-                <CardTitle>About MPLADS</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <p>
-                  The Member of Parliament Local Area Development Scheme (MPLADS) enables MPs to
-                  recommend development projects worth ₹5 crores annually in their constituencies.
-                  This dashboard provides transparency into how these funds are being utilized
-                  across India.
-                </p>
-              </CardContent>
-            </Card>
+          <div className="grid gap-5 md:grid-cols-2">
+            <section className="rounded-xl border bg-card p-4 sm:p-5">
+              <h2 className="font-sans text-base font-semibold">About MPLADS</h2>
+              <p className="mt-2 text-[0.9375rem] leading-relaxed text-muted-foreground">
+                The Member of Parliament Local Area Development Scheme (MPLADS) enables MPs to
+                recommend development projects worth ₹5 crores annually in their constituencies.
+                This dashboard provides transparency into how these funds are being utilized across
+                India.
+              </p>
+            </section>
 
-            <Card className="info-card">
-              <CardHeader>
-                <CardTitle>Quick Actions</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="quick-actions">
-                  <Button
-                    className="action-btn bg-blue-600 text-white hover:bg-blue-700"
-                    onClick={() => navigate('/mplads/states')}
-                    variant="default"
+            <section className="rounded-xl border bg-card p-4 sm:p-5">
+              <h2 className="font-sans text-base font-semibold">Quick Actions</h2>
+              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                <Button asChild variant="outline">
+                  <Link to="/mplads/states">View All States</Link>
+                </Button>
+                <Button asChild variant="outline">
+                  <Link to="/mplads/search">Search MPs</Link>
+                </Button>
+                <Button asChild variant="outline">
+                  <Link
+                    to="/mplads/mps"
+                    title="All MPs, sorted by fund utilization (highest first)"
                   >
-                    View All States
-                  </Button>
-                  <Button
-                    className="action-btn bg-blue-600 text-white hover:bg-blue-700"
-                    onClick={() => navigate('/mplads/search')}
-                    variant="default"
-                  >
-                    Search MPs
-                  </Button>
-                  <div className="action-btn-wrapper">
-                    <Button
-                      className="action-btn"
-                      disabled
-                      aria-describedby="top-performers-disabled-tooltip"
-                      variant="outline"
-                    >
-                      View Top Performers
-                    </Button>
-                    <InfoTooltip
-                      content="Top Performers feature is being worked on with very high priority and will be live soon!"
-                      position="top"
-                      className="tooltip"
-                      size="small"
-                    />
+                    View Top Performers
+                  </Link>
+                </Button>
+                {stateData?.data?.length > 0 && (
+                  <div className="[&>button]:w-full">
+                    <ExportStatesListAsPdf filteredStates={stateData.data} />
                   </div>
-                  <div className="action-btn-wrapper">
-                    <Button
-                      className="action-btn"
-                      disabled
-                      aria-describedby="report-disabled-tooltip"
-                      variant="outline"
-                    >
-                      Download Report
-                    </Button>
-                    <InfoTooltip
-                      content="Report generation is coming soon. You'll be able to download comprehensive MPLADS reports in PDF format."
-                      position="top"
-                      className="tooltip"
-                      size="small"
-                    />
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
+                )}
+              </div>
+            </section>
           </div>
-        </>
+        </div>
       )}
     </div>
   )

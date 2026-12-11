@@ -1,226 +1,143 @@
-import { useState, useEffect } from 'react'
-import ReactECharts from 'echarts-for-react'
+import { useEffect, useState } from 'react'
+import ReactECharts from './EChart'
+import {
+  getUtilizationLevel,
+  UTILIZATION_COLORS,
+  UTILIZATION_LEVEL_LABELS,
+  UTILIZATION_LEVEL_RANGES,
+  type UtilizationLevel,
+} from '@/utils/utilization'
 
-const MPPersonalityDistribution = ({ data, title = 'MP Personality Type Distribution' }) => {
+import { PERSONALITY_CHART_HEIGHT, PERSONALITY_FOOTER_HEIGHT } from '../Detail/chartSizes'
+
+type Group = { name: string; value: number; color: string; description: string }
+
+const LEVELS: UtilizationLevel[] = ['high', 'medium', 'low']
+const NO_SPENDING = 'No spending recorded'
+
+// Groups a state's MPs by the site-wide utilization levels (80% / 50%), plus MPs
+// with no recorded spending at all.
+const groupMPs = (mps: any[]): Group[] => {
+  const counts: Record<string, number> = { [NO_SPENDING]: 0 }
+  LEVELS.forEach(level => (counts[level] = 0))
+  mps.forEach(mp => {
+    if (!(Number(mp.totalExpenditure) > 0)) counts[NO_SPENDING] += 1
+    else counts[getUtilizationLevel(mp.utilizationPercentage)] += 1
+  })
+  const groups: Group[] = LEVELS.map(level => ({
+    name: UTILIZATION_LEVEL_LABELS[level],
+    value: counts[level],
+    color: UTILIZATION_COLORS[level],
+    description: `MPs with ${UTILIZATION_LEVEL_RANGES[level]} fund utilization`,
+  }))
+  groups.push({
+    name: NO_SPENDING,
+    value: counts[NO_SPENDING],
+    color: '#94a3b8',
+    description: 'MPs with no spending recorded yet',
+  })
+  return groups.filter(g => g.value > 0)
+}
+
+const MPPersonalityDistribution = ({
+  data,
+  title = 'MP performance profiles',
+}: {
+  data: any[]
+  title?: string
+}) => {
   const [isMobile, setIsMobile] = useState(false)
 
   useEffect(() => {
-    const checkMobile = () => {
-      setIsMobile(window.innerWidth <= 768)
-    }
-
+    const checkMobile = () => setIsMobile(window.innerWidth <= 768)
     checkMobile()
     window.addEventListener('resize', checkMobile)
     return () => window.removeEventListener('resize', checkMobile)
   }, [])
-  // Process MP data to categorize by personality types based on performance patterns
-  const processPersonalityData = mpsData => {
-    if (!mpsData || !Array.isArray(mpsData)) {
-      return []
-    }
 
-    const personalityTypes = {
-      'High Achievers': {
-        count: 0,
-        color: '#28a745',
-        description: 'MPs with >90% fund utilization',
-      },
-      Consistent: { count: 0, color: '#17a2b8', description: 'MPs with 70-90% fund utilization' },
-      Moderate: { count: 0, color: '#ffc107', description: 'MPs with 50-70% fund utilization' },
-      'Low Performers': {
-        count: 0,
-        color: '#dc3545',
-        description: 'MPs with <50% fund utilization',
-      },
-      Inactive: { count: 0, color: '#6c757d', description: 'MPs with minimal or no activity' },
-    }
-
-    mpsData.forEach(mp => {
-      const utilization = mp.utilizationPercentage || 0
-      const expenditure = mp.totalExpenditure || 0
-
-      if (expenditure === 0) {
-        personalityTypes['Inactive'].count++
-      } else if (utilization >= 90) {
-        personalityTypes['High Achievers'].count++
-      } else if (utilization >= 70) {
-        personalityTypes['Consistent'].count++
-      } else if (utilization >= 50) {
-        personalityTypes['Moderate'].count++
-      } else {
-        personalityTypes['Low Performers'].count++
-      }
-    })
-
-    return Object.entries(personalityTypes)
-      .filter(([, data]) => data.count > 0)
-      .map(([name, data]) => ({
-        name,
-        value: data.count,
-        itemStyle: { color: data.color },
-        description: data.description,
-      }))
-  }
-
-  const chartData = processPersonalityData(data)
+  const chartData = groupMPs(Array.isArray(data) ? data : [])
   const totalMPs = chartData.reduce((sum, item) => sum + item.value, 0)
+  const pct = (n: number) => (totalMPs ? ((n / totalMPs) * 100).toFixed(1) : '0')
+  const height = isMobile ? PERSONALITY_CHART_HEIGHT.mobile : PERSONALITY_CHART_HEIGHT.desktop
 
-  const option = {
-    title: {
-      text: title,
-      left: 'center',
-      top: 10,
-      textStyle: {
-        fontSize: isMobile ? 14 : 16,
-        fontWeight: 'bold',
-      },
-    },
-    tooltip: {
-      trigger: 'item',
-      confine: true, // Keep tooltip within the chart area
-      appendToBody: true, // Append to body to avoid overflow issues
-      formatter: function (params) {
-        const percentage = ((params.value / totalMPs) * 100).toFixed(1)
-        const item = chartData.find(d => d.name === params.name)
-        return `
-          <div style="text-align: left; max-width: 200px;">
-            <strong>${params.name}</strong><br/>
-            Count: ${params.value} MPs<br/>
-            Percentage: ${percentage}%<br/>
-            <em style="font-size: 11px; color: #666;">${item?.description || ''}</em>
-          </div>
-        `
-      },
-    },
-    legend: {
-      orient: isMobile ? 'horizontal' : 'vertical',
-      right: isMobile ? 'center' : 10,
-      bottom: isMobile ? 15 : 'auto',
-      top: isMobile ? 'auto' : 'middle',
-      itemGap: isMobile ? 8 : 12,
-      itemWidth: isMobile ? 14 : 16,
-      itemHeight: isMobile ? 10 : 12,
-      textStyle: {
-        fontSize: isMobile ? 11 : 12,
-        lineHeight: isMobile ? 14 : 16,
-        width: isMobile ? 80 : 100,
-      },
-      formatter: function (name) {
-        const item = chartData.find(d => d.name === name)
-        const percentage = item ? ((item.value / totalMPs) * 100).toFixed(1) : '0'
-        if (isMobile) {
-          return `${name} (${percentage}%)`
-        } else {
-          return `${name}\n${percentage}%`
-        }
-      },
-    },
-    series: [
-      {
-        name: 'MP Distribution',
-        type: 'pie',
-        radius: isMobile ? ['25%', '55%'] : ['35%', '65%'],
-        center: isMobile ? ['50%', '45%'] : ['40%', '55%'],
-        avoidLabelOverlap: true,
-        itemStyle: {
-          borderRadius: isMobile ? 3 : 5,
-          borderColor: '#fff',
-          borderWidth: 1.5,
-        },
-        label: {
-          show: false,
-          position: 'center',
-        },
-        emphasis: {
-          label: {
-            show: true,
-            fontSize: isMobile ? 11 : 13,
-            fontWeight: 'bold',
-            formatter: function (params) {
-              const percentage = ((params.value / totalMPs) * 100).toFixed(1)
-              const shortName =
-                params.name.length > 12 ? params.name.substring(0, 10) + '...' : params.name
-              return `${shortName}\n${params.value} MPs\n${percentage}%`
-            },
-          },
-          itemStyle: {
-            shadowBlur: isMobile ? 5 : 7,
-            shadowOffsetX: 0,
-            shadowColor: 'rgba(0, 0, 0, 0.3)',
-          },
-        },
-        labelLine: {
-          show: false,
-        },
-        data: chartData,
-      },
-    ],
-  }
-
-  // Show message when no data is available
   if (chartData.length === 0) {
     return (
       <div
-        className="personality-distribution-container"
-        style={{
-          height: '400px',
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          textAlign: 'center',
-        }}
+        className="flex flex-col items-center justify-center gap-1 text-center text-sm text-muted-foreground"
+        style={{ height: height + PERSONALITY_FOOTER_HEIGHT }}
       >
-        <h3 style={{ margin: '0 0 1rem 0', fontSize: '18px', fontWeight: 'bold' }}>{title}</h3>
-        <div style={{ color: '#666', fontSize: '14px' }}>
-          <p style={{ margin: '0 0 0.5rem 0' }}>No MP performance data available</p>
-          <p style={{ margin: '0', fontSize: '12px' }}>
-            MP utilization data needed for personality analysis
-          </p>
-        </div>
+        <p className="font-medium text-foreground">No MP performance data available</p>
+        <p className="text-xs">MP utilization data is needed for this breakdown</p>
       </div>
     )
   }
 
-  const chartHeight = isMobile ? '420px' : '480px' // Increased height to accommodate 5 readable legends
+  const option = {
+    aria: { enabled: true, label: { description: title } },
+    tooltip: {
+      trigger: 'item',
+      confine: true,
+      formatter: (params: any) => {
+        const item = chartData.find(d => d.name === params.name)
+        return `<div style="text-align:left;max-width:200px">
+            <strong>${params.name}</strong><br/>
+            ${params.value} MPs (${pct(params.value)}%)<br/>
+            <span style="font-size:11px;color:#64748b">${item?.description || ''}</span>
+          </div>`
+      },
+    },
+    legend: {
+      orient: isMobile ? 'horizontal' : 'vertical',
+      left: isMobile ? 'center' : '58%',
+      bottom: isMobile ? 0 : 'auto',
+      top: isMobile ? 'auto' : 'middle',
+      itemGap: isMobile ? 8 : 14,
+      itemWidth: 12,
+      itemHeight: 12,
+      icon: 'circle',
+      textStyle: { fontSize: 12, color: '#334155', fontFamily: 'Outfit, sans-serif' },
+      formatter: (name: string) => {
+        const item = chartData.find(d => d.name === name)
+        return `${name}  ${item ? item.value : 0} (${pct(item?.value || 0)}%)`
+      },
+    },
+    series: [
+      {
+        name: 'MPs',
+        type: 'pie',
+        radius: isMobile ? ['34%', '58%'] : ['45%', '75%'],
+        center: isMobile ? ['50%', '38%'] : ['28%', '50%'],
+        avoidLabelOverlap: true,
+        itemStyle: { borderRadius: 4, borderColor: '#fff', borderWidth: 2 },
+        label: { show: false },
+        labelLine: { show: false },
+        emphasis: {
+          label: {
+            show: true,
+            fontSize: 13,
+            fontWeight: 'bold',
+            formatter: (params: any) => `${params.value} MPs\n${pct(params.value)}%`,
+          },
+        },
+        data: chartData.map(d => ({ name: d.name, value: d.value, itemStyle: { color: d.color } })),
+      },
+    ],
+  }
 
   return (
-    <div
-      className="personality-distribution-container"
-      style={{
-        position: 'relative',
-        overflow: 'hidden', // Prevent overflow issues
-      }}
-    >
+    <div className="w-full min-w-0 overflow-hidden">
       <ReactECharts
         option={option}
-        style={{ height: chartHeight, width: '100%' }}
+        style={{ height: `${height}px`, width: '100%' }}
         opts={{ renderer: 'svg' }}
-        onEvents={{
-          // Ensure tooltips don't overflow on click/hover
-          mouseover: () => {
-            // Handle tooltip positioning if needed
-          },
-        }}
       />
-      <div
-        style={{
-          marginTop: isMobile ? '5px' : '10px',
-          padding: isMobile ? '8px' : '10px',
-          backgroundColor: '#f8f9fa',
-          borderRadius: '6px',
-          fontSize: isMobile ? '10px' : '11px',
-          color: '#666',
-          textAlign: 'center',
-          lineHeight: '1.4',
-        }}
+      <p
+        className="flex flex-col items-center justify-center rounded-md bg-muted/60 px-3 text-center text-xs text-muted-foreground"
+        style={{ height: PERSONALITY_FOOTER_HEIGHT }}
       >
-        <strong>Total MPs Analyzed: {totalMPs}</strong>
-        <br />
-        <span style={{ fontSize: isMobile ? '9px' : '10px' }}>
-          Performance categories based on MPLADS fund utilization rates
-        </span>
-      </div>
+        <span className="font-medium text-foreground">Total MPs Analyzed: {totalMPs}</span>
+        <span>Performance categories based on MPLADS fund utilization rates</span>
+      </p>
     </div>
   )
 }

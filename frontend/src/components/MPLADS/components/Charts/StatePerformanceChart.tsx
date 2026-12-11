@@ -1,132 +1,101 @@
 import { useEffect, useMemo, useRef } from 'react'
 import echarts from '../../../../utils/echartsConfig'
-import { FiTrendingUp, FiInfo } from 'react-icons/fi'
-import LoadingState from '../Common/LoadingState'
-import ErrorDisplay from '../Common/ErrorDisplay'
+import { Link } from 'react-router-dom'
 import InfoTooltip from '../Common/InfoTooltip'
 import { useResponsive } from '../../../../hooks/useMediaQuery'
+import { EmptyState, ErrorState, LoadingState } from '@/components/common/page'
+import { Percent } from '@/components/common/data'
+import { getUtilizationLevel, UTILIZATION_COLORS } from '@/utils/utilization'
 
 // Utility: convert rupees to crores
 const toCrores = amountInRupees => (amountInRupees || 0) / 10000000
 
-// Build ECharts option from props and responsive flags
-const buildChartOption = ({ seriesData, isMobile, isSmallMobile, isTouchDevice }) => {
-  const { stateNames, utilizationSeries, allocationSeries, expenditureSeries } = seriesData
+// Rotated single-line labels: full names for almost every state (wrapping rotated labels
+// made neighbours overlap); only very long names are shortened (tooltip shows them in full).
+const shortStateLabel = (name: string) =>
+  String(name || '').length > 18 ? `${String(name).slice(0, 17)}…` : String(name || '')
 
-  // More granular responsive padding for better mobile experience
-  const leftPad = isSmallMobile ? 32 : isMobile ? 38 : isTouchDevice && !isMobile ? 64 : 68
-  const rightPad = isSmallMobile ? 32 : isMobile ? 38 : isTouchDevice && !isMobile ? 68 : 72
-  const topPad = isSmallMobile ? 40 : isMobile ? 44 : 52
-  const bottomPad = isSmallMobile ? 20 : isMobile ? 24 : 28
+const formatCrore = value =>
+  `₹${new Intl.NumberFormat('en-IN', { maximumFractionDigits: 1 }).format(value)} Cr`
+
+// Build ECharts option from props and responsive flags.
+// One measure, one axis: fund utilization per state as bars coloured by level.
+// Money figures are in the tooltip (no second axis, no lines joining separate states).
+const buildChartOption = ({ seriesData, isMobile, isSmallMobile }) => {
+  const { stateNames, utilizationSeries, top } = seriesData
 
   return {
     title: { show: false },
+    legend: { show: false },
     tooltip: {
       trigger: 'axis',
-      axisPointer: {
-        type: isMobile ? 'shadow' : 'cross',
-        crossStyle: { color: '#999' },
-        shadowStyle: { color: 'rgba(150,150,150,0.3)' },
-      },
+      axisPointer: { type: 'shadow', shadowStyle: { color: 'rgba(148,163,184,0.15)' } },
       confine: true,
-      order: 'seriesAsc',
-      // Mobile-friendly tooltip positioning and styling
       position: isMobile ? 'top' : undefined,
-      backgroundColor: 'rgba(255, 255, 255, 0.95)',
-      borderColor: '#ddd',
+      backgroundColor: 'rgba(255, 255, 255, 0.97)',
+      borderColor: '#e2e8f0',
       borderWidth: 1,
-      textStyle: {
-        fontSize: isSmallMobile ? 11 : isMobile ? 12 : 13,
+      textStyle: { fontSize: isMobile ? 12 : 13, color: '#0f172a' },
+      formatter: params => {
+        const i = params?.[0]?.dataIndex ?? 0
+        const s = top[i] || {}
+        const row = (label, value) =>
+          `<div style="display:flex;justify-content:space-between;gap:16px"><span style="color:#64748b">${label}</span><b>${value}</b></div>`
+        return [
+          `<div style="font-weight:600;margin-bottom:4px">${s.state || ''}</div>`,
+          row('Fund utilization', `${(s.utilizationPercentage || 0).toFixed(1)}%`),
+          row('Allocated', formatCrore(toCrores(s.totalAllocated))),
+          row('Recommended', formatCrore(toCrores(s.totalRecommendedAmount))),
+          row('Spent', formatCrore(toCrores(s.totalExpenditure))),
+        ].join('')
       },
-      // Prevent tooltip from being too wide on mobile
-      extraCssText: isMobile ? 'max-width: 200px; word-wrap: break-word;' : undefined,
     },
-    legend: {
-      data: ['Utilization %', 'Allocated (₹Cr)', 'Spent (₹Cr)'],
-      top: isSmallMobile ? 8 : isMobile ? 10 : 8,
-      left: 'center',
-      type: 'scroll',
-      textStyle: {
-        fontSize: isSmallMobile ? 8 : isMobile ? 9 : 11,
-        color: '#333333',
-      },
-      // Better mobile legend spacing
-      itemGap: isSmallMobile ? 8 : isMobile ? 10 : 15,
-      itemWidth: isSmallMobile ? 20 : isMobile ? 22 : 25,
-      itemHeight: isSmallMobile ? 12 : isMobile ? 14 : 16,
+    grid: {
+      left: isMobile ? 4 : 8,
+      right: isMobile ? 4 : 8,
+      top: 24,
+      bottom: isMobile ? 4 : 8,
+      containLabel: true,
     },
-    grid: { left: leftPad, right: rightPad, top: topPad, bottom: bottomPad, containLabel: true },
     xAxis: {
       type: 'category',
       data: stateNames,
-      axisPointer: { type: 'shadow' },
+      axisTick: { show: false },
+      axisLine: { lineStyle: { color: '#cbd5e1' } },
       axisLabel: {
-        fontSize: isSmallMobile ? 7 : isMobile ? 8 : 10,
-        rotate: isSmallMobile ? 45 : isMobile ? 45 : 30,
+        fontSize: isMobile ? 10 : 11,
+        rotate: isMobile ? 45 : 30,
         interval: 0,
-        color: '#333333',
-        margin: isSmallMobile ? 3 : isMobile ? 4 : 6,
-        // Improve readability on small screens
-        fontWeight: isSmallMobile ? '500' : '400',
+        color: '#334155',
+        margin: isMobile ? 6 : 8,
+        formatter: shortStateLabel,
       },
     },
-    yAxis: [
-      {
-        type: 'value',
-        name: 'Utilization %',
-        position: 'left',
-        max: 100,
-        nameLocation: 'middle',
-        nameGap: isMobile ? 36 : 48,
-        axisLabel: { formatter: '{value}%', fontSize: isSmallMobile ? 8 : 10, color: '#333333' },
-        nameTextStyle: { fontSize: isSmallMobile ? 9 : 11, color: '#333333' },
-      },
-      {
-        type: 'value',
-        name: 'Amount (₹ Crores)',
-        position: 'right',
-        nameLocation: 'middle',
-        nameGap: isMobile ? 36 : 48,
-        axisLabel: { formatter: '₹{value}Cr', fontSize: isSmallMobile ? 8 : 10, color: '#333333' },
-        nameTextStyle: { fontSize: isSmallMobile ? 9 : 11, color: '#333333' },
-      },
-    ],
+    yAxis: {
+      type: 'value',
+      max: 100,
+      interval: 25,
+      axisLabel: { formatter: '{value}%', fontSize: isMobile ? 10 : 11, color: '#475569' },
+      splitLine: { lineStyle: { color: '#eef2f7' } },
+    },
     series: [
       {
-        name: 'Utilization %',
+        name: 'Fund utilization',
         type: 'bar',
-        yAxisIndex: 0,
         data: utilizationSeries,
-        barMaxWidth: isSmallMobile ? 12 : isMobile ? 16 : 22,
-        itemStyle: { borderRadius: [2, 2, 0, 0] },
-        emphasis: { focus: 'series' },
-        z: 3,
-      },
-      {
-        name: 'Allocated (₹Cr)',
-        type: 'line',
-        yAxisIndex: 1,
-        data: allocationSeries,
-        smooth: true,
-        symbol: 'circle',
-        symbolSize: isSmallMobile ? 6 : isTouchDevice ? 8 : 6,
-        lineStyle: { width: 2, color: '#3b82f6', type: 'dashed' },
-        itemStyle: { color: '#3b82f6' },
-      },
-      {
-        name: 'Spent (₹Cr)',
-        type: 'line',
-        yAxisIndex: 1,
-        data: expenditureSeries,
-        smooth: true,
-        symbol: 'diamond',
-        symbolSize: isSmallMobile ? 6 : isTouchDevice ? 8 : 6,
-        lineStyle: { width: 3, color: '#8b5cf6' },
-        itemStyle: { color: '#8b5cf6' },
+        barMaxWidth: isSmallMobile ? 14 : isMobile ? 18 : 28,
+        itemStyle: { borderRadius: [3, 3, 0, 0] },
+        label: {
+          show: !isSmallMobile,
+          position: 'top',
+          fontSize: isMobile ? 9 : 11,
+          color: '#334155',
+          formatter: ({ value }) => `${Math.round(value)}%`,
+        },
       },
     ],
     animation: true,
-    animationDuration: 800,
+    animationDuration: 600,
     animationEasing: 'cubicOut',
   }
 }
@@ -149,37 +118,21 @@ const StatePerformanceChart = ({
   const seriesData = useMemo(() => {
     if (!Array.isArray(data)) return null
     const top = data.slice(0, maxItems)
-    // Responsive state name truncation
-    const getStateName = state => {
-      if (!state) return ''
-      if (responsive.isSmallMobile && state.length > 8) return `${state.slice(0, 8)}...`
-      if (responsive.isMobile && state.length > 10) return `${state.slice(0, 10)}...`
-      if (state.length > 12) return `${state.slice(0, 12)}...`
-      return state
-    }
-
-    const stateNames = top.map(s => getStateName(s.state))
+    // Full names (tooltip shows them as-is); the axis label formatter shortens very long ones.
+    const stateNames = top.map(s => s.state || '')
     const utilizationSeries = top.map(s => ({
       value: s.utilizationPercentage,
-      itemStyle: {
-        color:
-          s.utilizationPercentage > 60
-            ? '#10b981'
-            : s.utilizationPercentage > 40
-              ? '#f59e0b'
-              : s.utilizationPercentage > 25
-                ? '#f97316'
-                : '#ef4444',
-      },
+      itemStyle: { color: UTILIZATION_COLORS[getUtilizationLevel(s.utilizationPercentage)] },
     }))
-    const allocationSeries = top.map(s => toCrores(s.totalAllocated))
-    const expenditureSeries = top.map(s => toCrores(s.totalExpenditure))
-    return { stateNames, utilizationSeries, allocationSeries, expenditureSeries, top }
-  }, [data, maxItems, responsive.isMobile, responsive.isSmallMobile])
+    return { stateNames, utilizationSeries, top }
+  }, [data, maxItems])
+
+  // The canvas only exists once data has loaded (loading/error/empty render other markup).
+  const showChart = !isLoading && !error && !!seriesData && seriesData.top.length > 0
 
   // Initialize chart when the container has a non-zero size (prevents random blank renders)
   useEffect(() => {
-    if (!containerRef.current || !canvasRef.current) return
+    if (!showChart || !containerRef.current || !canvasRef.current) return
 
     const tryInitOrResize = () => {
       const node = containerRef.current
@@ -221,7 +174,7 @@ const StatePerformanceChart = ({
       chartRef.current?.dispose()
       chartRef.current = null
     }
-  }, [])
+  }, [showChart])
 
   // Dispose chart when it should be hidden (loading, error, or no data)
   useEffect(() => {
@@ -260,7 +213,6 @@ const StatePerformanceChart = ({
       seriesData,
       isMobile: responsive.isMobile,
       isSmallMobile: responsive.isSmallMobile,
-      isTouchDevice: responsive.isTouchDevice,
     })
     chartRef.current.setOption(option, true)
     chartRef.current.resize()
@@ -274,15 +226,10 @@ const StatePerformanceChart = ({
   ])
 
   // Loading / error / empty states
-  if (isLoading) return <LoadingState type="chart" message="Loading state performance data..." />
-  if (error) return <ErrorDisplay error={error} title="Failed to load state performance data" />
+  if (isLoading) return <LoadingState label="Loading state performance data…" />
+  if (error) return <ErrorState title="Failed to load state performance data" />
   if (!seriesData || seriesData.top.length === 0)
-    return (
-      <div className="chart-placeholder">
-        <FiInfo size={24} />
-        <p>No state performance data available</p>
-      </div>
-    )
+    return <EmptyState title="No state performance data available" />
 
   const topState = seriesData.top[0]
   const avgUtilization =
@@ -309,55 +256,48 @@ const StatePerformanceChart = ({
   }
 
   const effectiveHeight = getEffectiveHeight()
+  const topStateName = String(topState.state || '').trim()
 
   return (
-    <div
-      className="chart-container"
-      ref={containerRef}
-      style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}
-    >
-      <div className="chart-header">
-        <div className="chart-title-section">
-          <h3 className="chart-title">
-            <FiTrendingUp className="chart-icon" />
-            {title}
-          </h3>
-          <InfoTooltip
-            content="Top utilization states; bars: utilization, lines: allocated vs spent."
-            position="top"
-            size="small"
-          />
-        </div>
-      </div>
-
-      <div style={{ position: 'relative', height: effectiveHeight }}>
-        <div
-          ref={canvasRef}
-          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}
+    <div ref={containerRef} className="flex min-h-0 min-w-0 flex-col">
+      <div className="mb-2 flex items-center gap-1">
+        <h3 className="font-sans text-sm font-semibold text-foreground">{title}</h3>
+        <InfoTooltip
+          label="About this chart"
+          content="Top utilization states; bars: utilization, lines: allocated vs spent."
+          position="top"
+          size="small"
         />
       </div>
 
-      <div className="chart-footer" style={{ marginTop: responsive.isSmallMobile ? 4 : 8 }}>
-        <div className="performance-highlights">
-          <div className="highlight-item">
-            <span className="highlight-label">Top Performer:</span>
-            <span className="highlight-value">
-              {responsive.isSmallMobile && topState.state.length > 12
-                ? `${topState.state.slice(0, 12)}...`
-                : topState.state}{' '}
-              ({(topState.utilizationPercentage || 0).toFixed(1)}%)
-            </span>
-          </div>
-          <div className="highlight-item">
-            <span className="highlight-label">Avg Utilization:</span>
-            <span className="highlight-value">{avgUtilization.toFixed(1)}%</span>
-          </div>
-          <div className="highlight-item">
-            <span className="highlight-label">States:</span>
-            <span className="highlight-value">Top {seriesData.top.length}</span>
-          </div>
-        </div>
+      <div className="relative" style={{ height: effectiveHeight }}>
+        <div ref={canvasRef} className="absolute inset-0 h-full w-full" />
       </div>
+
+      <dl className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm">
+        <div className="flex min-w-0 gap-1">
+          <dt className="text-muted-foreground">Top performer:</dt>
+          <dd className="min-w-0 font-medium">
+            <Link
+              to={`/mplads/states/${topStateName.toLowerCase().replace(/\s+/g, '-')}`}
+              className="text-primary hover:underline"
+            >
+              {topStateName}
+            </Link>{' '}
+            (<Percent value={topState.utilizationPercentage || 0} />)
+          </dd>
+        </div>
+        <div className="flex gap-1">
+          <dt className="text-muted-foreground">Avg utilization:</dt>
+          <dd className="font-medium">
+            <Percent value={avgUtilization} />
+          </dd>
+        </div>
+        <div className="flex gap-1">
+          <dt className="text-muted-foreground">States:</dt>
+          <dd className="font-medium">Top {seriesData.top.length}</dd>
+        </div>
+      </dl>
     </div>
   )
 }

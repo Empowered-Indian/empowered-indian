@@ -1,35 +1,78 @@
-import { useState, useEffect, useMemo } from 'react'
+import { lazy, Suspense, useState, useEffect, useMemo } from 'react'
 import { useParams, Link } from 'react-router-dom'
-// Replace react-icons with Lucide for a more elegant look
-import {
-  ArrowLeft,
-  Users,
-  IndianRupee,
-  TrendingUp,
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
-} from 'lucide-react'
+import { ArrowDownUp, CircleAlert } from 'lucide-react'
 import { useMPSummary, useStateSummary } from '../../../hooks/useApi'
-import FundUtilizationGauge from '../components/Charts/FundUtilizationGauge'
-import MPPersonalityDistribution from '../components/Charts/MPPersonalityDistribution'
+import ChartPlaceholder from '../components/Charts/ChartPlaceholder'
 import ProjectListing from '../components/Projects/ProjectListing'
-import './StateDetail.css'
-import { formatINRCompact } from '../../../utils/formatters'
+import MPCard from '../components/MPs/MPCard'
+import { getUtilizationLevel } from '../../../utils/utilization'
 import { buildMPSlugHuman, normalizeMPSlug } from '../../../utils/slug'
 import { useFilters } from '../../../contexts/FilterContext'
 import { Button } from '@/components/ui/button'
+import { NativeSelect } from '@/components/ui/native-select'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { EmptyState, LoadingState, Section } from '@/components/common/page'
+import { EntityHeader } from '@/components/common/page/EntityHeader'
+import { FilterBar, FilterField } from '@/components/common/FilterBar'
+import {
+  Amount,
+  DataTable,
+  formatCount,
+  type Column,
+  type SortState,
+} from '@/components/common/data'
+import {
+  BackLink,
+  DetailRows,
+  KeyFigures,
+  ProgressRow,
+  UtilizationInfo,
+  toneText,
+  useTabParam,
+} from '../components/Detail/DetailParts'
+import {
+  PERSONALITY_CHART_HEIGHT,
+  PERSONALITY_FOOTER_HEIGHT,
+} from '../components/Detail/chartSizes'
+import Seo from '../../common/Seo'
+import { buildStateSeo, buildStateNotFoundSeo, buildStateSlug } from '../../../utils/seoContent.js'
+
+// ECharts is heavy, so the chart loads after the page content renders.
+const MPPersonalityDistribution = lazy(
+  () => import('../components/Charts/MPPersonalityDistribution')
+)
+// Same footprint as MPPersonalityDistribution (chart + "Total MPs Analyzed" footer).
+const personalityPlaceholderHeight = (isMobile: boolean) =>
+  (isMobile ? PERSONALITY_CHART_HEIGHT.mobile : PERSONALITY_CHART_HEIGHT.desktop) +
+  PERSONALITY_FOOTER_HEIGHT
+
+const STATE_TABS = ['overview', 'mps', 'projects'] as const
+
+type SortField = 'name' | 'constituency' | 'house' | 'allocated' | 'utilized' | 'utilization'
+
+const SORT_LABELS: Record<SortField, string> = {
+  utilization: 'Utilization %',
+  allocated: 'Allocated Amount',
+  utilized: 'Recommended Amount',
+  name: 'MP Name',
+  constituency: 'Constituency',
+  house: 'House',
+}
+
+const TEXT_FIELDS: string[] = ['name', 'constituency', 'house']
+const defaultOrder = (field: string) => (TEXT_FIELDS.includes(field) ? 'asc' : 'desc')
 
 const StateDetail = () => {
   const { stateId } = useParams()
   const { filters } = useFilters()
-  const [activeTab, setActiveTab] = useState('overview')
-  const [expandedCards, setExpandedCards] = useState(new Set(['summary']))
+  const [activeTab, setActiveTab] = useTabParam(STATE_TABS)
   const [isMobile, setIsMobile] = useState(false)
   const [touchStart, setTouchStart] = useState({ x: 0, y: 0 })
   const [touchEnd, setTouchEnd] = useState({ x: 0, y: 0 })
-  const [mpSortBy, setMpSortBy] = useState('utilization')
-  const [mpSortOrder, setMpSortOrder] = useState('desc')
+  const [sort, setSort] = useState<{ key: SortField; order: 'asc' | 'desc' }>({
+    key: 'utilization',
+    order: 'desc',
+  })
 
   // Convert URL parameter back to proper state name
   const properStateName = stateId
@@ -49,695 +92,363 @@ const StateDetail = () => {
     limit: 200, // Increased to accommodate all MPs from any state (UP has 119, highest in India)
   })
 
-  // Mobile detection and touch handling
   useEffect(() => {
-    const checkMobile = () => {
-      setIsMobile(window.innerWidth <= 768)
-    }
+    const checkMobile = () => setIsMobile(window.innerWidth <= 768)
     checkMobile()
     window.addEventListener('resize', checkMobile)
     return () => window.removeEventListener('resize', checkMobile)
   }, [])
 
-  const toggleCard = cardId => {
-    const newExpanded = new Set(expandedCards)
-    if (newExpanded.has(cardId)) {
-      newExpanded.delete(cardId)
-    } else {
-      newExpanded.add(cardId)
-    }
-    setExpandedCards(newExpanded)
-  }
-
+  // Swipe left/right on the tab bar to move between tabs on phones.
   const handleTouchStart = e => {
-    if (isMobile) {
-      setTouchStart({
-        x: e.targetTouches[0].clientX,
-        y: e.targetTouches[0].clientY,
-      })
-    }
+    if (isMobile) setTouchStart({ x: e.targetTouches[0].clientX, y: e.targetTouches[0].clientY })
   }
-
   const handleTouchMove = e => {
-    if (isMobile) {
-      setTouchEnd({
-        x: e.targetTouches[0].clientX,
-        y: e.targetTouches[0].clientY,
-      })
-    }
+    if (isMobile) setTouchEnd({ x: e.targetTouches[0].clientX, y: e.targetTouches[0].clientY })
   }
-
   const handleTouchEnd = () => {
     if (!isMobile || !touchStart || !touchEnd) return
-
     const distanceX = touchStart.x - touchEnd.x
     const distanceY = touchStart.y - touchEnd.y
-    const isLeftSwipe = distanceX > 50 && Math.abs(distanceY) < 100
-    const isRightSwipe = distanceX < -50 && Math.abs(distanceY) < 100
-
-    const tabs = ['overview', 'mps', 'projects']
-    const currentIndex = tabs.indexOf(activeTab)
-
-    if (isLeftSwipe && currentIndex < tabs.length - 1) {
-      setActiveTab(tabs[currentIndex + 1])
-    } else if (isRightSwipe && currentIndex > 0) {
-      setActiveTab(tabs[currentIndex - 1])
+    const currentIndex = STATE_TABS.indexOf(activeTab as (typeof STATE_TABS)[number])
+    if (distanceX > 50 && Math.abs(distanceY) < 100 && currentIndex < STATE_TABS.length - 1) {
+      setActiveTab(STATE_TABS[currentIndex + 1])
+    } else if (distanceX < -50 && Math.abs(distanceY) < 100 && currentIndex > 0) {
+      setActiveTab(STATE_TABS[currentIndex - 1])
     }
   }
-
-  // No need for sector data and trends anymore since we're using MP personality distribution
 
   const stateInfo = stateData?.data?.[0] || {}
-  const mps = mpsData?.data || []
-
-  // Handle MP table sorting
-  const handleMpSort = field => {
-    if (mpSortBy === field) {
-      setMpSortOrder(mpSortOrder === 'desc' ? 'asc' : 'desc')
-    } else {
-      setMpSortBy(field)
-      setMpSortOrder(
-        field === 'name' || field === 'constituency' || field === 'house' ? 'asc' : 'desc'
-      )
-    }
-  }
+  const mps = useMemo(() => mpsData?.data || [], [mpsData])
 
   // Sort MPs based on current sort criteria
   const sortedMPs = useMemo(() => {
     const sorted = [...mps]
+    const dir = sort.order === 'asc' ? 1 : -1
+    const byNumber = (getValue: (mp: any) => number) =>
+      sorted.sort((a, b) => {
+        const av = getValue(a)
+        const bv = getValue(b)
+        return av > bv ? dir : av < bv ? -dir : 0
+      })
+    const byText = (getValue: (mp: any) => string) =>
+      sorted.sort(
+        (a, b) => dir * String(getValue(a) || '').localeCompare(String(getValue(b) || ''))
+      )
 
-    const compareValues = (a, b, getValue) => {
-      const aValue = getValue(a)
-      const bValue = getValue(b)
-
-      if (mpSortOrder === 'asc') {
-        return aValue > bValue ? 1 : aValue < bValue ? -1 : 0
-      } else {
-        return aValue < bValue ? 1 : aValue > bValue ? -1 : 0
-      }
-    }
-
-    switch (mpSortBy) {
+    switch (sort.key) {
       case 'name':
-        return sorted.sort((a, b) => {
-          const aName = a.mpName || a.name
-          const bName = b.mpName || b.name
-          if (mpSortOrder === 'asc') {
-            return aName.localeCompare(bName)
-          } else {
-            return bName.localeCompare(aName)
-          }
-        })
+        return byText(mp => mp.mpName || mp.name)
       case 'constituency':
-        return sorted.sort((a, b) => {
-          if (mpSortOrder === 'asc') {
-            return a.constituency.localeCompare(b.constituency)
-          } else {
-            return b.constituency.localeCompare(a.constituency)
-          }
-        })
+        return byText(mp => mp.constituency)
       case 'house':
-        return sorted.sort((a, b) => {
-          if (mpSortOrder === 'asc') {
-            return a.house.localeCompare(b.house)
-          } else {
-            return b.house.localeCompare(a.house)
-          }
-        })
+        return byText(mp => mp.house)
       case 'allocated':
-        return sorted.sort((a, b) =>
-          compareValues(a, b, mp => mp.allocatedAmount || mp.totalAllocated || 0)
-        )
+        return byNumber(mp => mp.allocatedAmount || mp.totalAllocated || 0)
       case 'utilized':
-        return sorted.sort((a, b) =>
-          compareValues(a, b, mp =>
-            mp.utilizationDefinition === 'vendor_expenditure_legacy'
-              ? mp.totalExpenditure || 0
-              : mp.totalRecommendedAmount || 0
-          )
+        return byNumber(mp =>
+          mp.utilizationDefinition === 'vendor_expenditure_legacy'
+            ? mp.totalExpenditure || 0
+            : mp.totalRecommendedAmount || 0
         )
       case 'utilization':
       default:
-        return sorted.sort((a, b) => compareValues(a, b, mp => mp.utilizationPercentage || 0))
+        return byNumber(mp => mp.utilizationPercentage || 0)
     }
-  }, [mps, mpSortBy, mpSortOrder])
+  }, [mps, sort])
 
-  const formatCurrency = amount => {
-    return new Intl.NumberFormat('en-IN', {
-      style: 'currency',
-      currency: 'INR',
-      maximumFractionDigits: 0,
-    }).format(amount || 0)
+  // DataTable starts every newly clicked column at "desc"; text columns read better A→Z.
+  const handleTableSort = (next: SortState) => {
+    if (!next) return
+    const key = next.key as SortField
+    setSort({ key, order: key === sort.key ? next.order : (defaultOrder(key) as 'asc' | 'desc') })
   }
 
-  const formatNumber = num => {
-    return new Intl.NumberFormat('en-IN').format(num || 0)
-  }
+  const mpHref = mp =>
+    `/mplads/mps/${encodeURIComponent(normalizeMPSlug(buildMPSlugHuman(mp, { lsTerm: filters?.lsTerm }) || String(mp.id || mp._id)))}`
 
-  const getUtilizationClass = percentage => {
-    if (percentage >= 90) return 'high'
-    if (percentage >= 70) return 'medium'
-    return 'low'
-  }
-
-  // Helper function to render sortable MP table headers
-  const renderMpSortableHeader = (field, label) => {
-    const isActive = mpSortBy === field
-    const icon = isActive ? (
-      mpSortOrder === 'desc' ? (
-        <ChevronDown size={16} />
-      ) : (
-        <ChevronUp size={16} />
-      )
-    ) : (
-      <ChevronDown size={16} style={{ opacity: 0.6 }} />
-    )
-
-    return (
-      <th
-        className={`sortable-header ${isActive ? 'active' : ''}`}
-        onClick={() => handleMpSort(field)}
-        style={{ cursor: 'pointer', userSelect: 'none' }}
-      >
-        <span style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
-          {label}
-          {icon}
+  const columns: Column<any>[] = [
+    {
+      key: 'name',
+      header: 'MP Name',
+      sortable: true,
+      cell: mp => (
+        <Link
+          to={mpHref(mp)}
+          className="font-medium text-foreground underline-offset-4 hover:text-primary hover:underline"
+        >
+          {mp.mpName || mp.name}
+        </Link>
+      ),
+    },
+    {
+      key: 'constituency',
+      header: 'Constituency',
+      sortable: true,
+      cell: mp => <span className="text-muted-foreground">{mp.constituency}</span>,
+    },
+    {
+      key: 'house',
+      header: 'House',
+      sortable: true,
+      className: 'whitespace-nowrap',
+      cell: mp => <span className="text-muted-foreground">{mp.house}</span>,
+    },
+    {
+      key: 'allocated',
+      header: 'Allocated',
+      sortable: true,
+      numeric: true,
+      className: 'whitespace-nowrap',
+      cell: mp => <Amount value={mp.allocatedAmount || mp.totalAllocated || 0} format="exact" />,
+    },
+    {
+      key: 'utilized',
+      header: 'Recommended',
+      sortable: true,
+      numeric: true,
+      className: 'whitespace-nowrap',
+      // Legacy-snapshot rows still carry the recommended total; show "Not reported" if absent.
+      cell: mp => (
+        <Amount
+          value={Number(mp.totalRecommendedAmount) > 0 ? mp.totalRecommendedAmount : null}
+          format="exact"
+          fallback="Not reported"
+        />
+      ),
+    },
+    {
+      key: 'utilization',
+      header: 'Utilization %',
+      sortable: true,
+      numeric: true,
+      cell: mp => (
+        <span
+          className={`font-semibold ${toneText[getUtilizationLevel(mp.utilizationPercentage)]}`}
+        >
+          {mp.utilizationPercentage?.toFixed(2) || 0}%
         </span>
-      </th>
-    )
-  }
+      ),
+    },
+  ]
 
   if (stateLoading) {
+    return <LoadingState label="Loading state data..." className="min-h-[50vh]" />
+  }
+
+  const stateFound = Boolean(stateInfo.state)
+
+  if (!stateFound) {
     return (
-      <div className="state-detail-loading">
-        <div
-          className="loading-spinner"
-          role="status"
-          aria-live="polite"
-          aria-label="Loading state data"
-        ></div>
-        <p>Loading state data...</p>
+      <div className="w-full min-w-0">
+        {stateData ? <Seo {...buildStateNotFoundSeo(properStateName)} /> : null}
+        <BackLink to="/mplads/states">Back to All States</BackLink>
+        <EmptyState
+          className="mt-2"
+          icon={<CircleAlert aria-hidden="true" />}
+          title={<span className="font-display text-2xl font-semibold">State not found</span>}
+          description={`We couldn't find MPLADS data for "${properStateName}".`}
+          action={
+            <Button asChild variant="outline">
+              <Link to="/mplads/states">Browse states</Link>
+            </Button>
+          }
+        />
       </div>
     )
   }
 
+  const isLegacy = stateInfo.utilizationDefinition === 'vendor_expenditure_legacy'
+  const utilizationLabel = isLegacy ? 'Expenditure rate' : 'Fund utilization'
+  const utilization = stateInfo.utilizationPercentage || 0
+  const mpCount = stateInfo.mpCount || stateInfo.totalMPs || 0
+  const completed = stateInfo.totalWorksCompleted || 0
+  const recommendedWorks = stateInfo.recommendedWorksCount || 0
+  const completionRate =
+    recommendedWorks > 0 ? Math.min((completed / recommendedWorks) * 100, 100) : null
+  const recommendedAmount =
+    Number(stateInfo.totalRecommendedAmount) > 0 ? stateInfo.totalRecommendedAmount : null
+  const utilizationInfo = <UtilizationInfo isLegacy={isLegacy} label={utilizationLabel} />
+
   return (
-    <div className="state-detail-page">
-      <div className="state-detail-header">
-        <Link to="/mplads/states" className="back-link">
-          <ArrowLeft aria-hidden="true" />
-          Back to All States
-        </Link>
+    <div className="w-full min-w-0">
+      <Seo
+        {...buildStateSeo(stateInfo, {
+          slug: buildStateSlug(stateInfo.state),
+          stateName: properStateName,
+        })}
+      />
 
-        <div className="state-title-section">
-          <h1>{properStateName}</h1>
-          <p>Detailed MPLADS performance analysis</p>
-        </div>
+      <EntityHeader
+        back={{ to: '/mplads/states', label: 'Back to All States' }}
+        title={properStateName}
+        subtitle="Detailed MPLADS performance analysis"
+      />
 
-        {/* Mobile Collapsible Summary Card */}
-        {isMobile ? (
-          <div className="mobile-summary-card">
-            <Button
-              className="summary-card-header gap-2"
-              onClick={() => toggleCard('summary')}
-              aria-expanded={expandedCards.has('summary')}
-              variant="ghost"
-            >
-              <h3 id="summary-heading">Key Statistics</h3>
-              {expandedCards.has('summary') ? (
-                <ChevronUp aria-hidden="true" />
-              ) : (
-                <ChevronDown aria-hidden="true" />
-              )}
-            </Button>
-            {expandedCards.has('summary') && (
-              <div
-                className="state-summary-stats mobile-summary-expanded"
-                role="region"
-                aria-labelledby="summary-heading"
-              >
-                <div className="summary-stat">
-                  <span className="stat-icon" aria-hidden="true">
-                    <Users size={24} strokeWidth={1.75} />
-                  </span>
-                  <div>
-                    <span className="stat-value">
-                      {stateInfo.mpCount || stateInfo.totalMPs || 0}
-                    </span>
-                    <span className="stat-label">Total MPs</span>
-                  </div>
-                </div>
-                <div className="summary-stat">
-                  <span className="stat-icon" aria-hidden="true">
-                    <IndianRupee size={24} strokeWidth={1.75} />
-                  </span>
-                  <div>
-                    <span className="stat-value">{formatINRCompact(stateInfo.totalAllocated)}</span>
-                    <span className="stat-label">Total Allocated</span>
-                  </div>
-                </div>
-                <div className="summary-stat">
-                  <span className="stat-icon" aria-hidden="true">
-                    <TrendingUp size={24} strokeWidth={1.75} />
-                  </span>
-                  <div>
-                    <span
-                      className={`stat-value utilization-${getUtilizationClass(stateInfo.utilizationPercentage)}`}
-                    >
-                      {stateInfo.utilizationPercentage?.toFixed(2) || 0}%
-                    </span>
-                    <span className="stat-label">
-                      {stateInfo.utilizationDefinition === 'vendor_expenditure_legacy'
-                        ? 'Expenditure Rate'
-                        : 'Fund Utilization'}
-                    </span>
-                  </div>
-                </div>
-                <div className="summary-stat">
-                  <span className="stat-icon" aria-hidden="true">
-                    <CheckCircle2 size={24} strokeWidth={1.75} />
-                  </span>
-                  <div>
-                    <span className="stat-value">
-                      {formatNumber(stateInfo.totalWorksCompleted)}
-                    </span>
-                    <span className="stat-label">Works Completed</span>
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-        ) : (
-          <div className="state-summary-stats" role="region" aria-label="Key statistics">
-            <div className="summary-stat">
-              <span className="stat-icon" aria-hidden="true">
-                <Users size={28} strokeWidth={1.75} />
-              </span>
-              <div>
-                <span className="stat-value">{stateInfo.mpCount || stateInfo.totalMPs || 0}</span>
-                <span className="stat-label">Total MPs</span>
-              </div>
-            </div>
-            <div className="summary-stat">
-              <span className="stat-icon" aria-hidden="true">
-                <IndianRupee size={28} strokeWidth={1.75} />
-              </span>
-              <div>
-                <span className="stat-value">{formatINRCompact(stateInfo.totalAllocated)}</span>
-                <span className="stat-label">Total Allocated</span>
-              </div>
-            </div>
-            <div className="summary-stat">
-              <span className="stat-icon" aria-hidden="true">
-                <TrendingUp size={28} strokeWidth={1.75} />
-              </span>
-              <div>
-                <span
-                  className={`stat-value utilization-${getUtilizationClass(stateInfo.utilizationPercentage)}`}
-                >
-                  {stateInfo.utilizationPercentage?.toFixed(2) || 0}%
-                </span>
-                <span className="stat-label">
-                  {stateInfo.utilizationDefinition === 'vendor_expenditure_legacy'
-                    ? 'Expenditure Rate'
-                    : 'Fund Utilization'}
-                </span>
-              </div>
-            </div>
-            <div className="summary-stat">
-              <span className="stat-icon" aria-hidden="true">
-                <CheckCircle2 size={28} strokeWidth={1.75} />
-              </span>
-              <div>
-                <span className="stat-value">{formatNumber(stateInfo.totalWorksCompleted)}</span>
-                <span className="stat-label">Works Completed</span>
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
-
-      <div
-        className="state-tabs"
-        onTouchStart={handleTouchStart}
-        onTouchMove={handleTouchMove}
-        onTouchEnd={handleTouchEnd}
-      >
-        <Button
-          className={`tab-btn ${activeTab === 'overview' ? 'active' : ''}`}
-          onClick={() => setActiveTab('overview')}
-          variant="ghost"
-        >
-          Overview
-        </Button>
-        <Button
-          className={`tab-btn ${activeTab === 'mps' ? 'active' : ''}`}
-          onClick={() => setActiveTab('mps')}
-          variant="ghost"
-        >
-          {isMobile ? 'MPs' : 'MPs Performance'}
-        </Button>
-        <Button
-          className={`tab-btn ${activeTab === 'projects' ? 'active' : ''}`}
-          onClick={() => setActiveTab('projects')}
-          variant="ghost"
-        >
-          Projects
-        </Button>
-      </div>
-
-      <div className="state-content">
-        {activeTab === 'overview' && (
-          <div className="overview-section">
-            {isMobile ? (
-              /* Mobile Card-Based Layout */
-              <div className="mobile-overview">
-                <div className="mobile-card">
-                  <Button
-                    className="card-header gap-2"
-                    onClick={() => toggleCard('utilization')}
-                    aria-expanded={expandedCards.has('utilization')}
-                    aria-controls="utilization-panel"
-                    variant="ghost"
-                  >
-                    <h3 id="utilization-heading">Fund Utilization</h3>
-                    {expandedCards.has('utilization') ? (
-                      <ChevronUp aria-hidden="true" />
-                    ) : (
-                      <ChevronDown aria-hidden="true" />
-                    )}
-                  </Button>
-                  {expandedCards.has('utilization') && (
-                    <div
-                      id="utilization-panel"
-                      className="card-content"
-                      role="region"
-                      aria-labelledby="utilization-heading"
-                    >
-                      <FundUtilizationGauge
-                        utilization={stateInfo.utilizationPercentage || 0}
-                        title={`${properStateName || 'State'} Utilization`}
-                      />
-                    </div>
-                  )}
-                </div>
-
-                <div className="mobile-card">
-                  <Button
-                    className="card-header gap-2"
-                    onClick={() => toggleCard('personalities')}
-                    aria-expanded={expandedCards.has('personalities')}
-                    aria-controls="personalities-panel"
-                    variant="ghost"
-                  >
-                    <h3 id="personalities-heading">MP Performance Profiles</h3>
-                    {expandedCards.has('personalities') ? (
-                      <ChevronUp aria-hidden="true" />
-                    ) : (
-                      <ChevronDown aria-hidden="true" />
-                    )}
-                  </Button>
-                  {expandedCards.has('personalities') && (
-                    <div
-                      id="personalities-panel"
-                      className="card-content"
-                      role="region"
-                      aria-labelledby="personalities-heading"
-                    >
-                      <MPPersonalityDistribution
-                        data={mps}
-                        title={`Performance Profiles in ${properStateName}`}
-                      />
-                    </div>
-                  )}
-                </div>
-
-                <div className="mobile-card">
-                  <Button
-                    className="card-header gap-2"
-                    onClick={() => toggleCard('financial')}
-                    aria-expanded={expandedCards.has('financial')}
-                    aria-controls="financial-panel"
-                    variant="ghost"
-                  >
-                    <h3 id="financial-heading">Financial Breakdown</h3>
-                    {expandedCards.has('financial') ? (
-                      <ChevronUp aria-hidden="true" />
-                    ) : (
-                      <ChevronDown aria-hidden="true" />
-                    )}
-                  </Button>
-                  {expandedCards.has('financial') && (
-                    <div
-                      id="financial-panel"
-                      className="card-content"
-                      role="region"
-                      aria-labelledby="financial-heading"
-                    >
-                      <div className="mobile-breakdown-grid">
-                        <div className="breakdown-item">
-                          <span className="breakdown-label">Total Allocation</span>
-                          <span className="breakdown-value">
-                            {formatCurrency(stateInfo.totalAllocated)}
-                          </span>
-                        </div>
-                        <div className="breakdown-item">
-                          <span className="breakdown-label">
-                            {stateInfo.utilizationDefinition === 'vendor_expenditure_legacy'
-                              ? 'Recommendation Metrics'
-                              : 'Amount Recommended'}
-                          </span>
-                          <span className="breakdown-value">
-                            {stateInfo.utilizationDefinition === 'vendor_expenditure_legacy'
-                              ? 'Refreshing'
-                              : formatCurrency(stateInfo.totalRecommendedAmount)}
-                          </span>
-                        </div>
-                        <div className="breakdown-item">
-                          <span className="breakdown-label">Recorded Expenditure</span>
-                          <span className="breakdown-value">
-                            {formatCurrency(stateInfo.totalExpenditure)}
-                          </span>
-                        </div>
-                        <div className="breakdown-item">
-                          <span className="breakdown-label">Average per MP</span>
-                          <span className="breakdown-value">
-                            {formatCurrency(
-                              (stateInfo.totalAllocated || 0) / (stateInfo.totalMPs || 1)
-                            )}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-            ) : (
-              /* Desktop Layout */
+      <KeyFigures
+        utilization={utilization}
+        gaugeLabel={utilizationLabel}
+        gaugeInfo={utilizationInfo}
+        stats={[
+          { label: 'Total MPs', value: formatCount(mpCount) },
+          { label: 'MP fund allocated', value: <Amount value={stateInfo.totalAllocated || 0} /> },
+          {
+            label: 'Recommended for works',
+            value: <Amount value={recommendedAmount} fallback="Not reported" />,
+          },
+          { label: 'Spent', value: <Amount value={stateInfo.totalExpenditure || 0} /> },
+          {
+            label: 'Works completed',
+            value: (
               <>
-                <div className="charts-grid">
-                  <div className="chart-container">
-                    <h3>Fund Utilization</h3>
-                    <FundUtilizationGauge
-                      utilization={stateInfo.utilizationPercentage || 0}
-                      title={`${properStateName || 'State'} Utilization`}
-                    />
-                  </div>
-                  <div className="chart-container">
-                    <h3>MP Personality Types</h3>
-                    <MPPersonalityDistribution
-                      data={mps}
-                      title={`MP Performance Profiles in ${properStateName}`}
-                    />
-                  </div>
-                </div>
-
-                <div className="financial-breakdown">
-                  <h3>Financial Breakdown</h3>
-                  <div className="breakdown-grid">
-                    <div className="breakdown-item">
-                      <span className="breakdown-label">Total Allocation</span>
-                      <span className="breakdown-value">
-                        {formatCurrency(stateInfo.totalAllocated)}
-                      </span>
-                    </div>
-                    <div className="breakdown-item">
-                      <span className="breakdown-label">
-                        {stateInfo.utilizationDefinition === 'vendor_expenditure_legacy'
-                          ? 'Recommendation Metrics'
-                          : 'Amount Recommended'}
-                      </span>
-                      <span className="breakdown-value">
-                        {stateInfo.utilizationDefinition === 'vendor_expenditure_legacy'
-                          ? 'Refreshing'
-                          : formatCurrency(stateInfo.totalRecommendedAmount)}
-                      </span>
-                    </div>
-                    <div className="breakdown-item">
-                      <span className="breakdown-label">Recorded Expenditure</span>
-                      <span className="breakdown-value">
-                        {formatCurrency(stateInfo.totalExpenditure)}
-                      </span>
-                    </div>
-                    <div className="breakdown-item">
-                      <span className="breakdown-label">Average per MP</span>
-                      <span className="breakdown-value">
-                        {formatCurrency(
-                          (stateInfo.totalAllocated || 0) / (stateInfo.totalMPs || 1)
-                        )}
-                      </span>
-                    </div>
-                  </div>
-                </div>
+                {formatCount(completed)}
+                {recommendedWorks > 0 && (
+                  <span className="text-sm font-normal text-muted-foreground">
+                    {' '}
+                    of {formatCount(recommendedWorks)}
+                  </span>
+                )}
               </>
+            ),
+          },
+        ]}
+      >
+        <Section title="Progress at a glance">
+          <div className="space-y-3">
+            <ProgressRow label={utilizationLabel} value={utilization} addon={utilizationInfo} />
+            {completionRate !== null && (
+              <ProgressRow label="Works completed" value={completionRate} />
             )}
           </div>
-        )}
+        </Section>
+      </KeyFigures>
 
-        {activeTab === 'mps' && (
-          <div className="mps-section">
-            <h3>MPs Performance in {properStateName}</h3>
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="mt-6">
+        <TabsList
+          aria-label={`${properStateName} details`}
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
+        >
+          <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="mps">
+            MPs
+            {mps.length > 0 && (
+              <span className="num text-xs text-muted-foreground">{mps.length}</span>
+            )}
+          </TabsTrigger>
+          <TabsTrigger value="projects">Projects</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="overview">
+          <div className="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+            <Section title="MP performance profiles">
+              <Suspense
+                fallback={<ChartPlaceholder height={personalityPlaceholderHeight(isMobile)} />}
+              >
+                <MPPersonalityDistribution
+                  data={mps}
+                  title={`MP Performance Profiles in ${properStateName}`}
+                />
+              </Suspense>
+            </Section>
+            <Section title="Financial breakdown" className="self-start">
+              <DetailRows
+                rows={[
+                  {
+                    label: 'Total Allocation',
+                    value: <Amount value={stateInfo.totalAllocated || 0} format="exact" />,
+                  },
+                  {
+                    label: 'Amount Recommended',
+                    value: (
+                      <Amount value={recommendedAmount} format="exact" fallback="Not reported" />
+                    ),
+                  },
+                  {
+                    label: 'Recorded Expenditure',
+                    value: <Amount value={stateInfo.totalExpenditure || 0} format="exact" />,
+                  },
+                  {
+                    label: 'Average per MP',
+                    value: (
+                      <Amount
+                        value={(stateInfo.totalAllocated || 0) / (stateInfo.totalMPs || 1)}
+                        format="exact"
+                      />
+                    ),
+                  },
+                ]}
+              />
+              <div className="mt-4">
+                <Button size="sm" variant="outline" onClick={() => setActiveTab('mps')}>
+                  See all MPs in {properStateName}
+                </Button>
+              </div>
+            </Section>
+          </div>
+        </TabsContent>
+
+        <TabsContent value="mps">
+          <Section card={false} aria-label={`MPs Performance in ${properStateName}`}>
             {mpsLoading ? (
-              <div className="loading">Loading MPs data...</div>
-            ) : sortedMPs.length > 0 ? (
-              isMobile ? (
-                /* Mobile Card List */
-                <div className="mobile-mp-list">
-                  <div className="mobile-sort-control" style={{ marginBottom: '1rem' }}>
-                    <label
-                      style={{ marginRight: '0.5rem', fontSize: '0.875rem', color: '#4a5568' }}
-                    >
-                      Sort by:
-                    </label>
-                    <select
-                      value={mpSortBy}
+              <LoadingState label="Loading MPs data..." />
+            ) : sortedMPs.length === 0 ? (
+              <EmptyState title="No MP data available for this state." />
+            ) : isMobile ? (
+              <>
+                <FilterBar className="mb-3" aria-label="Sort MPs">
+                  <FilterField label="Sort by" htmlFor="state-mps-sort" grow>
+                    <NativeSelect
+                      id="state-mps-sort"
+                      value={sort.key}
                       onChange={e => {
-                        const newField = e.target.value
-                        setMpSortBy(newField)
-                        setMpSortOrder(
-                          newField === 'name' || newField === 'constituency' || newField === 'house'
-                            ? 'asc'
-                            : 'desc'
-                        )
-                      }}
-                      style={{
-                        padding: '0.25rem 0.5rem',
-                        border: '1px solid #e2e8f0',
-                        borderRadius: '0.25rem',
-                        fontSize: '0.875rem',
+                        const key = e.target.value as SortField
+                        setSort({ key, order: defaultOrder(key) as 'asc' | 'desc' })
                       }}
                     >
-                      <option value="utilization">Utilization %</option>
-                      <option value="allocated">Allocated Amount</option>
-                      <option value="utilized">Recommended Amount</option>
-                      <option value="name">MP Name</option>
-                      <option value="constituency">Constituency</option>
-                      <option value="house">House</option>
-                    </select>
-                  </div>
+                      {(Object.keys(SORT_LABELS) as SortField[]).map(field => (
+                        <option key={field} value={field}>
+                          {SORT_LABELS[field]}
+                        </option>
+                      ))}
+                    </NativeSelect>
+                  </FilterField>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    aria-label={sort.order === 'desc' ? 'Sorted high to low' : 'Sorted low to high'}
+                    title="Reverse order"
+                    onClick={() =>
+                      setSort(s => ({ ...s, order: s.order === 'desc' ? 'asc' : 'desc' }))
+                    }
+                  >
+                    <ArrowDownUp className="h-4 w-4" aria-hidden="true" />
+                  </Button>
+                </FilterBar>
+                <div className="grid grid-cols-1 gap-3">
                   {sortedMPs.map(mp => (
-                    <div key={mp.id || mp._id} className="mobile-mp-card">
-                      <div className="mp-card-header">
-                        <div className="mp-primary-info">
-                          <Link
-                            to={`/mplads/mps/${encodeURIComponent(normalizeMPSlug(buildMPSlugHuman(mp, { lsTerm: filters?.lsTerm }) || String(mp.id || mp._id)))}`}
-                            className="mp-name-link"
-                          >
-                            <h4>{mp.mpName || mp.name}</h4>
-                          </Link>
-                          <p className="mp-constituency">{mp.constituency}</p>
-                        </div>
-                        <span
-                          className={`utilization-badge utilization-${getUtilizationClass(mp.utilizationPercentage)}`}
-                        >
-                          {mp.utilizationPercentage?.toFixed(1) || 0}%
-                        </span>
-                      </div>
-                      <div className="mp-card-details">
-                        <div className="mp-detail-item">
-                          <span className="detail-label">House</span>
-                          <span className="detail-value">{mp.house}</span>
-                        </div>
-                        <div className="mp-detail-item">
-                          <span className="detail-label">Allocated</span>
-                          <span className="detail-value">
-                            {formatCurrency(mp.allocatedAmount || mp.totalAllocated)}
-                          </span>
-                        </div>
-                        <div className="mp-detail-item">
-                          <span className="detail-label">
-                            {mp.utilizationDefinition === 'vendor_expenditure_legacy'
-                              ? 'Recommendations'
-                              : 'Recommended'}
-                          </span>
-                          <span className="detail-value">
-                            {mp.utilizationDefinition === 'vendor_expenditure_legacy'
-                              ? 'Refreshing'
-                              : formatCurrency(mp.totalRecommendedAmount)}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
+                    <MPCard key={mp.id || mp._id} mp={mp} />
                   ))}
                 </div>
-              ) : (
-                /* Desktop Table */
-                <div className="mps-table">
-                  <table>
-                    <thead>
-                      <tr>
-                        {renderMpSortableHeader('name', 'MP Name')}
-                        {renderMpSortableHeader('constituency', 'Constituency')}
-                        {renderMpSortableHeader('house', 'House')}
-                        {renderMpSortableHeader('allocated', 'Allocated')}
-                        {renderMpSortableHeader('utilized', 'Recommended')}
-                        {renderMpSortableHeader('utilization', 'Utilization %')}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {sortedMPs.map(mp => (
-                        <tr key={mp.id || mp._id}>
-                          <td>
-                            <Link
-                              to={`/mplads/mps/${encodeURIComponent(normalizeMPSlug(buildMPSlugHuman(mp, { lsTerm: filters?.lsTerm }) || String(mp.id || mp._id)))}`}
-                              className="mp-link"
-                            >
-                              {mp.mpName || mp.name}
-                            </Link>
-                          </td>
-                          <td>{mp.constituency}</td>
-                          <td>{mp.house}</td>
-                          <td>{formatCurrency(mp.allocatedAmount || mp.totalAllocated)}</td>
-                          <td>
-                            {mp.utilizationDefinition === 'vendor_expenditure_legacy'
-                              ? 'Refreshing'
-                              : formatCurrency(mp.totalRecommendedAmount)}
-                          </td>
-                          <td>
-                            <span
-                              className={`utilization-badge utilization-${getUtilizationClass(mp.utilizationPercentage)}`}
-                            >
-                              {mp.utilizationPercentage?.toFixed(2) || 0}%
-                            </span>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )
+              </>
             ) : (
-              <div className="no-data">No MP data available for this state.</div>
+              <DataTable
+                columns={columns}
+                rows={sortedMPs}
+                rowKey={mp => String(mp.id || mp._id)}
+                sort={sort}
+                onSortChange={handleTableSort}
+                caption={`MPs Performance in ${properStateName}`}
+              />
             )}
-          </div>
-        )}
+          </Section>
+        </TabsContent>
 
-        {activeTab === 'projects' && (
-          <div className="projects-section">
-            <ProjectListing stateName={properStateName} />
-          </div>
-        )}
-      </div>
+        <TabsContent value="projects">
+          <ProjectListing stateName={properStateName} />
+        </TabsContent>
+      </Tabs>
     </div>
   )
 }

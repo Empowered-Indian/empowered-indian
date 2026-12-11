@@ -1,5 +1,5 @@
-import ReactECharts from 'echarts-for-react'
-import { memo } from 'react'
+import ReactECharts from './EChart'
+import { memo, useEffect, useState } from 'react'
 import { useResponsive } from '../../../../hooks/useMediaQuery'
 import {
   getResponsiveChartOptions,
@@ -30,6 +30,19 @@ const ComparisonBarChart = ({
   yAxisLabel = 'Utilization %',
 }: ComparisonBarChartProps) => {
   const responsive = useResponsive()
+  // Track the chart's width so each x-axis label can be given exactly the room
+  // its bar group has (labels are then cut with "…" instead of overlapping).
+  const [containerEl, setContainerEl] = useState<HTMLDivElement | null>(null)
+  const [containerWidth, setContainerWidth] = useState(0)
+  useEffect(() => {
+    const el = containerEl
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(entries => {
+      setContainerWidth(Math.round(entries[0].contentRect.width))
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [containerEl])
   const chartData = {
     categories: Array.isArray(data?.categories) ? data.categories : [],
     series: Array.isArray(data?.series) ? data.series : [],
@@ -167,6 +180,43 @@ const ComparisonBarChart = ({
     isTouchDevice: responsive.isTouchDevice,
   })
 
+  // Readable x-axis labels at every width: horizontal (no rotation), each
+  // label limited to its own slot, and the axis titles placed outside the
+  // label area so they never sit on top of the labels.
+  const categoryCount = Math.max(chartData.categories.length, 1)
+  const plotWidth = Math.max((containerWidth || 600) - 80, 120)
+  const labelWidth = Math.max(Math.floor(plotWidth / categoryCount) - 8, 48)
+  const labelFontSize = responsive.isSmallMobile ? 10 : 11
+  const xAxisOpt = Array.isArray(option.xAxis) ? option.xAxis[0] : option.xAxis
+  const yAxisOpt = Array.isArray(option.yAxis) ? option.yAxis[0] : option.yAxis
+  Object.assign(xAxisOpt, {
+    nameGap: 2 * (labelFontSize + 4) + 18,
+    nameTextStyle: { fontSize: labelFontSize, color: '#64748b' },
+  })
+  xAxisOpt.axisLabel = {
+    ...xAxisOpt.axisLabel,
+    rotate: 0,
+    interval: 0,
+    margin: 8,
+    fontSize: labelFontSize,
+    lineHeight: labelFontSize + 4,
+    width: labelWidth,
+    overflow: 'truncate',
+    ellipsis: '…',
+  }
+  Object.assign(yAxisOpt, {
+    nameGap: 40,
+    nameTextStyle: { fontSize: labelFontSize, color: '#64748b' },
+  })
+  option.grid = {
+    left: 28,
+    right: 16,
+    // Title and legend sit above the plot at every width.
+    top: 80,
+    bottom: 36,
+    containLabel: true,
+  }
+
   // Get responsive dimensions
   const chartDimensions = getResponsiveChartDimensions({
     isMobile: responsive.isMobile,
@@ -176,6 +226,7 @@ const ComparisonBarChart = ({
 
   return (
     <div
+      ref={setContainerEl}
       className="comparison-chart-container"
       style={{
         width: '100%',
@@ -199,7 +250,7 @@ const ComparisonBarChart = ({
           style={{
             textAlign: 'center',
             fontSize: '12px',
-            color: 'var(--text-tertiary)',
+            color: '#64748b',
             marginTop: '8px',
             padding: '4px',
           }}
