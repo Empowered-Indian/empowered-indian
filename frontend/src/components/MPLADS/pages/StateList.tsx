@@ -1,32 +1,35 @@
 import React from 'react'
 import { useState, useMemo } from 'react'
-import {
-  FiSearch,
-  FiFilter,
-  FiDownload,
-  FiInfo,
-  FiTrendingUp,
-  FiTrendingDown,
-  FiMinus,
-} from 'react-icons/fi'
 import { useStateSummary } from '../../../hooks/useApi'
 import StateCard from '../components/States/StateCard'
 import InfoTooltip from '../components/Common/InfoTooltip'
 import SkeletonLoader from '../components/Common/SkeletonLoader'
-import './StateList.css'
 import { formatINRCompact } from '../../../utils/formatters'
 import { useFilters } from '../../../contexts/FilterContext'
 import { getPeriodLabel } from '../../../utils/lsTerm'
 import { sanitizeInput } from '../../../utils/inputSanitization'
+import Seo from '../../common/Seo'
+import { breadcrumbList } from '../../../utils/seoContent.js'
 import StateCardList from '../components/States/StateCardList'
 import ExportStatesListAsPdf from '../../../utils/exportStatesListAsPdf'
 import { Button } from '@/components/ui/button'
+import { SearchField } from '@/components/ui/search-field'
+import { NativeSelect } from '@/components/ui/native-select'
+import { FilterBar, FilterField, FilterBarActions } from '@/components/common/FilterBar'
+import { EmptyState, PageHeader, StatGroup } from '@/components/common/page'
+import { ViewToggle, type ViewMode } from '@/components/common/ViewToggle'
+import {
+  getUtilizationLevel,
+  UTILIZATION_LEVEL_LABELS,
+  UTILIZATION_LEVEL_RANGES,
+} from '../../../utils/utilization'
+import { FilterChip, ListHeading, PerformanceGroups, periodHint } from './listPageParts'
 
 const StateList = () => {
   const [searchQuery, setSearchQuery] = useState('')
   const [sortBy, setSortBy] = useState('utilizationPercentage')
   const [sortOrder, setSortOrder] = useState('desc')
-  const [viewMode, setViewMode] = useState('grid')
+  const [viewMode, setViewMode] = useState<ViewMode>('grid')
   const [filterRange, setFilterRange] = useState('all')
 
   const exportPdfRef = React.useRef(null)
@@ -38,7 +41,7 @@ const StateList = () => {
   }
 
   // Fetch once; perform filter/sort client-side to avoid extra calls
-  const { data, isLoading, error } = useStateSummary()
+  const { data, isLoading, error, refetch } = useStateSummary()
 
   const { filters } = useFilters()
   const periodLabel =
@@ -68,16 +71,24 @@ const StateList = () => {
       }
     })
 
+    // Rank is always by utilization, whatever order the list is currently sorted in.
     const uniqueStates = Array.from(stateMap.values())
+      .sort((a, b) => (b.utilizationPercentage || 0) - (a.utilizationPercentage || 0))
+      .map((state, index) => ({ ...state, utilizationRank: index + 1 }))
 
     const totalAllocated = uniqueStates.reduce((sum, state) => sum + (state.totalAllocated || 0), 0)
     const totalExpenditure = uniqueStates.reduce(
       (sum, state) => sum + (state.totalExpenditure || 0),
       0
     )
+    const totalRecommended = uniqueStates.reduce(
+      (sum, state) => sum + (state.totalRecommendedAmount || 0),
+      0
+    )
+    // Weighted by money, matching the dashboard: total recommended / total allocated.
     const avgUtilization =
-      uniqueStates.reduce((sum, state) => sum + (state.utilizationPercentage || 0), 0) /
-      uniqueStates.length
+      totalAllocated > 0 ? Math.min((totalRecommended / totalAllocated) * 100, 100) : 0
+    const expenditureRate = totalAllocated > 0 ? (totalExpenditure / totalAllocated) * 100 : 0
 
     return {
       uniqueStates,
@@ -86,6 +97,7 @@ const StateList = () => {
         totalAllocated,
         totalExpenditure,
         avgUtilization,
+        expenditureRate,
         utilizationDefinition: uniqueStates.some(
           state => state.utilizationDefinition === 'vendor_expenditure_legacy'
         )
@@ -110,19 +122,9 @@ const StateList = () => {
 
     // Apply performance filter
     if (filterRange !== 'all') {
-      filtered = filtered.filter(state => {
-        const utilization = state.utilizationPercentage || 0
-        switch (filterRange) {
-          case 'high':
-            return utilization >= 80
-          case 'medium':
-            return utilization >= 50 && utilization < 80
-          case 'low':
-            return utilization < 50
-          default:
-            return true
-        }
-      })
+      filtered = filtered.filter(
+        state => getUtilizationLevel(state.utilizationPercentage) === filterRange
+      )
     }
 
     // Apply sort locally
@@ -162,57 +164,54 @@ const StateList = () => {
 
   // Currency formatting handled via formatINRCompact
 
+  // The sort <select> always picks a field: names sort A→Z, numbers high→low.
   const handleSort = field => {
-    if (sortBy === field) {
-      setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc')
-    } else {
-      setSortBy(field)
-      setSortOrder('desc')
-    }
+    setSortBy(field)
+    setSortOrder(field === 'name' ? 'asc' : 'desc')
   }
+
+  const seo = (
+    <Seo
+      title="MPLADS by state: MP fund spending in every state"
+      description="How much have MPs spent in your state? Compare MP fund (MPLADS) allocation, spending and works completed across all states and UTs."
+      path="/mplads/states"
+      jsonLd={breadcrumbList([
+        { name: 'Home', path: '/' },
+        { name: 'MPLADS', path: '/mplads' },
+        { name: 'Browse States', path: '/mplads/states' },
+      ])}
+    />
+  )
 
   if (isLoading) {
     return (
-      <div className="states-page">
-        <div className="states-header">
-          <div className="header-content">
-            <SkeletonLoader type="text" width="300px" height="2rem" />
-            <SkeletonLoader type="text" width="400px" height="1rem" />
-          </div>
-
-          <div className="national-stats">
+      <div className="w-full">
+        {seo}
+        <div className="mb-5 space-y-2">
+          <SkeletonLoader type="text" width="300px" height="2rem" />
+          <SkeletonLoader type="text" width="400px" height="1rem" />
+          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
             {[1, 2, 3, 4].map(i => (
               <SkeletonLoader key={i} type="stat" />
             ))}
           </div>
         </div>
 
-        <div className="states-controls">
-          <div className="search-section">
-            <SkeletonLoader type="text" width="300px" height="40px" />
-          </div>
-          <div className="control-buttons">
-            <SkeletonLoader type="text" width="150px" height="40px" />
-            <SkeletonLoader type="text" width="150px" height="40px" />
-            <SkeletonLoader type="text" width="100px" height="40px" />
-          </div>
+        <div className="mb-5">
+          <SkeletonLoader type="text" width="100%" height="40px" />
         </div>
 
-        <div className="performance-insights">
-          <div className="insights-grid">
-            {[1, 2, 3].map(i => (
-              <SkeletonLoader key={i} type="card" />
-            ))}
-          </div>
+        <div className="mb-5 grid grid-cols-3 gap-3">
+          {[1, 2, 3].map(i => (
+            <SkeletonLoader key={i} type="card" />
+          ))}
         </div>
 
-        <div className="states-content">
-          <SkeletonLoader type="text" width="150px" height="1.5rem" />
-          <div className="states-grid">
-            {[1, 2, 3, 4, 5, 6, 7, 8].map(i => (
-              <SkeletonLoader key={i} type="card" />
-            ))}
-          </div>
+        <SkeletonLoader type="text" width="150px" height="1.5rem" />
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(280px,1fr))]">
+          {[1, 2, 3, 4, 5, 6, 7, 8].map(i => (
+            <SkeletonLoader key={i} type="card" />
+          ))}
         </div>
       </div>
     )
@@ -220,221 +219,142 @@ const StateList = () => {
 
   if (error) {
     return (
-      <div className="states-error">
-        <p>Error loading state data. Please try again later.</p>
+      <div
+        className="flex min-h-[320px] flex-col items-center justify-center gap-3 text-muted-foreground"
+        role="alert"
+      >
+        <p>Couldn’t load state data.</p>
+        <Button type="button" variant="outline" onClick={() => refetch()}>
+          Try again
+        </Button>
       </div>
     )
   }
 
+  const levelCounts = {
+    high: 0,
+    medium: 0,
+    low: 0,
+  }
+  uniqueStates.forEach(s => {
+    levelCounts[getUtilizationLevel(s.utilizationPercentage)] += 1
+  })
+
   return (
-    <div className="states-page">
-      <div className="states-header">
-        <div className="header-content">
-          <div className="title-row">
-            <h1>State-wise MPLADS Performance</h1>
-            <InfoTooltip
-              content="This dashboard includes data from current and recent MPs with active MPLADS projects. MP counts may exceed current parliamentary seats due to ongoing multi-year projects from previous terms. Data spans multiple parliamentary sessions to show complete project lifecycles."
-              position="bottom"
-              size="medium"
-            />
-          </div>
-          <p>Comprehensive overview of fund utilization across all states and union territories</p>
-        </div>
-
+    <div className="w-full min-w-0">
+      {seo}
+      <PageHeader
+        title="State-wise MPLADS Performance"
+        titleAddon={
+          <InfoTooltip
+            content="This dashboard includes data from current and recent MPs with active MPLADS projects. MP counts may exceed current parliamentary seats due to ongoing multi-year projects from previous terms. Data spans multiple parliamentary sessions to show complete project lifecycles."
+            position="bottom"
+            size="medium"
+          />
+        }
+        description="Comprehensive overview of fund utilization across all states and union territories"
+      >
         {nationalStats && (
-          <div className="national-stats">
-            <div className="stat-box">
-              <span className="stat-label">Total States/UTs</span>
-              <span className="stat-value">{nationalStats.totalStates}</span>
-              <span className="stat-period">{periodLabel}</span>
-            </div>
-            <div className="stat-box">
-              <span className="stat-label">Total Allocated</span>
-              <span className="stat-value">{formatINRCompact(nationalStats.totalAllocated)}</span>
-              <span className="stat-period">{periodLabel}</span>
-            </div>
-            <div className="stat-box">
-              <span className="stat-label">Recorded Expenditure</span>
-              <span className="stat-value">{formatINRCompact(nationalStats.totalExpenditure)}</span>
-              <span className="stat-period">{periodLabel}</span>
-            </div>
-            <div className="stat-box">
-              <span className="stat-label">
-                {nationalStats.utilizationDefinition === 'vendor_expenditure_legacy'
-                  ? 'Expenditure Rate'
-                  : 'Avg. Utilization'}
-              </span>
-              <span className="stat-value">{nationalStats.avgUtilization.toFixed(1)}%</span>
-              <span className="stat-period">{periodLabel}</span>
-            </div>
-          </div>
+          <StatGroup
+            className="mt-4 sm:grid-cols-2 lg:grid-cols-4"
+            items={[
+              { label: 'Total States/UTs', value: nationalStats.totalStates },
+              { label: 'Total Allocated', value: formatINRCompact(nationalStats.totalAllocated) },
+              {
+                label: 'Recorded Expenditure',
+                value: formatINRCompact(nationalStats.totalExpenditure),
+              },
+              {
+                label:
+                  nationalStats.utilizationDefinition === 'vendor_expenditure_legacy'
+                    ? 'Expenditure Rate'
+                    : 'Fund utilization',
+                value: `${nationalStats.avgUtilization.toFixed(1)}%`,
+              },
+            ].map((item, i) => ({ ...item, hint: periodHint(periodLabel, i) }))}
+          />
         )}
-      </div>
+      </PageHeader>
 
-      {/* Performance Insights */}
-      <div className="performance-insights">
-        <div className="insights-grid">
-          <div className="insight-card">
-            <div className="insight-icon high">
-              <FiTrendingUp />
-            </div>
-            <div className="insight-content">
-              <h3>High Performers</h3>
-              <p className="insight-count">
-                {uniqueStates.filter(s => (s.utilizationPercentage || 0) >= 80).length}
-              </p>
-              <p className="insight-desc">States with ≥80% utilization</p>
-            </div>
-          </div>
+      {/* Performance groups: each card filters the list to that group */}
+      <PerformanceGroups counts={levelCounts} active={filterRange} onSelect={setFilterRange} />
 
-          <div className="insight-card">
-            <div className="insight-icon medium">
-              <FiMinus />
-            </div>
-            <div className="insight-content">
-              <h3>Average Performers</h3>
-              <p className="insight-count">
-                {
-                  uniqueStates.filter(s => {
-                    const util = s.utilizationPercentage || 0
-                    return util >= 50 && util < 80
-                  }).length
-                }
-              </p>
-              <p className="insight-desc">States with 50-79% utilization</p>
-            </div>
-          </div>
+      <FilterBar className="mb-5" aria-label="Filter and sort states">
+        <FilterField label="Search" htmlFor="states-search" hideLabel grow>
+          <SearchField
+            id="states-search"
+            placeholder="Filter states and UTs…"
+            value={searchQuery}
+            onValueChange={value => setSearchQuery(sanitizeInput(value))}
+          />
+        </FilterField>
 
-          <div className="insight-card">
-            <div className="insight-icon low">
-              <FiTrendingDown />
-            </div>
-            <div className="insight-content">
-              <h3>Needs Improvement</h3>
-              <p className="insight-count">
-                {uniqueStates.filter(s => (s.utilizationPercentage || 0) < 50).length}
-              </p>
-              <p className="insight-desc">States with &lt;50% utilization</p>
-            </div>
-          </div>
-        </div>
-      </div>
+        <FilterField label="Performance" htmlFor="states-performance" className="sm:w-48">
+          <NativeSelect
+            id="states-performance"
+            value={filterRange}
+            onChange={e => setFilterRange(e.target.value)}
+          >
+            <option value="all">All states</option>
+            {(['high', 'medium', 'low'] as const).map(level => (
+              <option key={level} value={level}>
+                {UTILIZATION_LEVEL_LABELS[level]} ({UTILIZATION_LEVEL_RANGES[level]})
+              </option>
+            ))}
+          </NativeSelect>
+        </FilterField>
 
-      <div className="states-controls">
-        <div className="search-section">
-          <div className="search-box">
-            <FiSearch />
-            <input
-              type="text"
-              placeholder="Filter states and UTs..."
-              value={searchQuery}
-              onChange={e => setSearchQuery(sanitizeInput(e.target.value))}
-            />
-          </div>
-        </div>
+        <FilterField label="Sort by" htmlFor="states-sort" className="sm:w-48">
+          <NativeSelect id="states-sort" value={sortBy} onChange={e => handleSort(e.target.value)}>
+            <option value="utilizationPercentage">Utilization %</option>
+            <option value="totalAllocated">Total allocated</option>
+            <option value="totalExpenditure">Recorded expenditure</option>
+            <option value="totalWorksCompleted">Works completed</option>
+            <option value="name">State name</option>
+          </NativeSelect>
+        </FilterField>
 
-        <div className="control-buttons">
-          <div className="filter-controls">
-            <label>Performance:</label>
-            <select
-              value={filterRange}
-              onChange={e => setFilterRange(e.target.value)}
-              className="sort-select"
-            >
-              <option value="all">All States</option>
-              <option value="high">High (≥80%)</option>
-              <option value="medium">Medium (50-79%)</option>
-              <option value="low">Low (&lt;50%)</option>
-            </select>
-          </div>
-
-          {viewMode === 'grid' ? (
-            <div className="sort-controls">
-              <label>Sort by:</label>
-              <select
-                value={sortBy}
-                onChange={e => handleSort(e.target.value)}
-                className="sort-select"
-              >
-                <option value="utilizationPercentage">Utilization %</option>
-                <option value="totalAllocated">Total Allocated</option>
-                <option value="totalExpenditure">Recorded Expenditure</option>
-                <option value="totalWorksCompleted">Works Completed</option>
-                <option value="name">State Name</option>
-              </select>
-            </div>
-          ) : (
-            <></>
+        <FilterBarActions>
+          <ViewToggle value={viewMode} onChange={setViewMode} />
+          {filteredStates.length > 0 && (
+            <ExportStatesListAsPdf ref={exportPdfRef} filteredStates={filteredStates} />
           )}
-
-          <div className="view-controls">
-            <div>
-              <Button
-                className={`view-btn ${viewMode === 'grid' ? 'active' : ''}`}
-                onClick={() => setViewMode('grid')}
-                variant="outline"
-              >
-                Grid
-              </Button>
-              <Button
-                className={`view-btn ${viewMode === 'list' ? 'active' : ''}`}
-                onClick={() => setViewMode('list')}
-                variant="outline"
-              >
-                List
-              </Button>
-            </div>
-            <div style={{ marginLeft: '10px' }}>
-              {filteredStates.length > 0 && (
-                <ExportStatesListAsPdf ref={exportPdfRef} filteredStates={filteredStates} />
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
+        </FilterBarActions>
+      </FilterBar>
 
       {/* States Grid/List */}
-      <div className="states-content">
-        <div className="content-header">
-          <h2>
-            All States & UTs ({filteredStates.length}
-            {filteredStates.length !== uniqueStates.length ? ` of ${uniqueStates.length}` : ''})
-          </h2>
+      <div>
+        <ListHeading
+          title={
+            <>
+              All States & UTs ({filteredStates.length}
+              {filteredStates.length !== uniqueStates.length ? ` of ${uniqueStates.length}` : ''})
+            </>
+          }
+        >
           {filterRange !== 'all' && (
-            <div className="active-filter">
-              <span className="filter-label">
-                Showing:{' '}
-                {filterRange === 'high'
-                  ? 'High Performers'
-                  : filterRange === 'medium'
-                    ? 'Average Performers'
-                    : 'Needs Improvement'}
-              </span>
-              <Button
-                className="clear-filter"
-                onClick={() => setFilterRange('all')}
-                title="Clear filter"
-                variant="ghost"
-              >
-                ×
-              </Button>
-            </div>
+            <FilterChip
+              onRemove={() => setFilterRange('all')}
+              removeLabel="Clear performance filter"
+            >
+              {UTILIZATION_LEVEL_LABELS[filterRange]}
+            </FilterChip>
           )}
-        </div>
+        </ListHeading>
         {filteredStates.length > 0 ? (
           <>
             {viewMode === 'list' ? (
               <StateCardList states={filteredStates} onSortedStatesChange={updateExportPdfStates} />
             ) : (
-              <div className={`states-grid`}>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(280px,1fr))]">
                 {filteredStates.map((state, index) => (
                   <StateCard
                     key={state._id || state.state || index}
                     state={{
                       ...state,
                       name: state.state || state.name || 'Unknown State',
-                      rank: index + 1,
-                      totalStates: states.length,
+                      rank: state.utilizationRank,
+                      totalStates: uniqueStates.length,
                     }}
                   />
                 ))}
@@ -442,9 +362,7 @@ const StateList = () => {
             )}
           </>
         ) : (
-          <div className="no-states">
-            <p>No states found matching your search.</p>
-          </div>
+          <EmptyState title="No states found matching your search." />
         )}
       </div>
     </div>

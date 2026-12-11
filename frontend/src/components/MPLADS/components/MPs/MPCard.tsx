@@ -1,38 +1,41 @@
 import { Link } from 'react-router-dom'
-import {
-  FiUser,
-  FiMapPin,
-  FiTrendingUp,
-  FiTrendingDown,
-  FiMinus,
-  FiCheckCircle,
-  FiTarget,
-  FiAlertTriangle,
-  FiDollarSign,
-} from 'react-icons/fi'
+import { MapPin, TrendingUp, TrendingDown, Minus, TriangleAlert } from 'lucide-react'
 import InfoTooltip from '../Common/InfoTooltip'
-import './MPCard.css'
 import { formatINRCompact } from '../../../../utils/formatters'
 import { buildMPSlugHuman, normalizeMPSlug } from '../../../../utils/slug'
 import { useFilters } from '../../../../contexts/FilterContext'
+import { getUtilizationLevel } from '../../../../utils/utilization'
+import { UtilizationBar } from '@/components/common/page'
+import { cn } from '@/lib/utils'
 
-const MPCard = ({ mp, rank = null }) => {
+const LEVEL_TEXT = {
+  high: 'text-level-high-fg',
+  medium: 'text-level-medium-fg',
+  low: 'text-level-low-fg',
+}
+
+type MPCardProps = {
+  mp: any
+  rank?: number | null
+  /** 'list' lays the card out as one row on wide screens. */
+  variant?: 'grid' | 'list'
+}
+
+const MPCard = ({ mp, rank = null, variant = 'grid' }: MPCardProps) => {
   const formatCurrency = amount => formatINRCompact(amount)
 
   const formatNumber = num => {
     return new Intl.NumberFormat('en-IN').format(num || 0)
   }
 
-  const getUtilizationClass = percentage => {
-    if (percentage >= 70) return 'high'
-    if (percentage >= 40) return 'medium'
-    return 'low'
-  }
+  const getUtilizationClass = getUtilizationLevel
 
   const getUtilizationIcon = percentage => {
-    if (percentage >= 70) return <FiTrendingUp />
-    if (percentage >= 40) return <FiMinus />
-    return <FiTrendingDown />
+    const level = getUtilizationLevel(percentage)
+    const cls = 'h-3.5 w-3.5'
+    if (level === 'high') return <TrendingUp className={cls} aria-hidden="true" />
+    if (level === 'medium') return <Minus className={cls} aria-hidden="true" />
+    return <TrendingDown className={cls} aria-hidden="true" />
   }
 
   const { filters } = useFilters()
@@ -53,136 +56,121 @@ const MPCard = ({ mp, rank = null }) => {
     (mp.totalExpenditure || 0) > 0 &&
     Math.max(inProgressPayments, 0) / (mp.totalExpenditure || 0) > 0.5
 
+  const isLegacy = mp.utilizationDefinition === 'vendor_expenditure_legacy'
+  const level = getUtilizationClass(utilizationPercentage)
+  const list = variant === 'list'
+
   return (
-    <Link to={`/mplads/mps/${encodeURIComponent(slug || String(mpId))}`} className="mp-card">
-      <div className="mp-card-header">
-        <div className="mp-info">
-          <div className="mp-avatar">
-            <FiUser />
-          </div>
-          <div className="mp-details">
-            <h3 className="mp-name" title={mp.mpName || mp.name}>
-              {mp.mpName || mp.name}
-            </h3>
-            <div className="mp-constituency">
-              <FiMapPin />
-              <span title={`${mp.constituency}, ${mp.state}`}>
-                {mp.constituency}, {mp.state}
-              </span>
-            </div>
-            <div className="mp-party-info">
-              <span className="house-badge">{mp.house}</span>
-            </div>
+    <Link
+      to={`/mplads/mps/${encodeURIComponent(slug || String(mpId))}`}
+      className={cn(
+        'flex min-w-0 flex-col gap-3.5 rounded-xl border bg-card p-4 font-normal text-inherit no-underline transition-colors hover:border-primary/50 hover:text-inherit',
+        list &&
+          'min-[900px]:grid min-[900px]:grid-cols-[minmax(220px,1.2fr)_minmax(200px,1fr)_minmax(320px,1.4fr)] min-[900px]:items-center min-[900px]:gap-6 min-[900px]:px-4 min-[900px]:py-3'
+      )}
+    >
+      <div className="flex min-w-0 items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h3
+            className="truncate font-sans text-base font-semibold leading-snug text-foreground"
+            title={mp.mpName || mp.name}
+          >
+            {mp.mpName || mp.name}
+          </h3>
+          <div className="mt-0.5 flex min-w-0 items-center gap-1 text-[0.8125rem] text-muted-foreground">
+            <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate" title={`${mp.constituency}, ${mp.state}`}>
+              {mp.constituency}, {mp.state}
+            </span>
           </div>
         </div>
-        {rank && (
-          <div className="mp-rank">
-            <span className="rank-number">#{rank}</span>
-          </div>
+        <div className="flex shrink-0 gap-1">
+          {rank && (
+            <span className="whitespace-nowrap rounded-full bg-muted px-2 py-0.5 text-[0.6875rem] font-medium text-muted-foreground">
+              #{rank}
+            </span>
+          )}
+          {mp.house && (
+            <span className="whitespace-nowrap rounded-full bg-muted px-2 py-0.5 text-[0.6875rem] font-medium text-muted-foreground">
+              {mp.house}
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div className="min-w-0">
+        <div className="mb-1.5 flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1 text-[0.8125rem] font-medium text-foreground">
+            {isLegacy ? 'Expenditure rate' : 'Fund utilization'}
+            <InfoTooltip
+              content={
+                isLegacy
+                  ? 'Legacy snapshot: recorded vendor expenditure divided by allocation. Recommendation-based utilization is being refreshed.'
+                  : 'MoSPI MP fund utilization: recommended amount divided by allocated amount. Vendor-payment expenditure is shown separately.'
+              }
+              position="top"
+              size="small"
+            />
+          </span>
+          <span
+            className={cn(
+              'num inline-flex items-center gap-1 text-sm font-semibold',
+              LEVEL_TEXT[level]
+            )}
+          >
+            {getUtilizationIcon(utilizationPercentage)}
+            {utilizationPercentage.toFixed(1)}%
+          </span>
+        </div>
+        <UtilizationBar value={utilizationPercentage} />
+        <p className="mt-1.5 text-xs leading-snug text-muted-foreground">
+          {isLegacy
+            ? `${formatCurrency(mp.totalExpenditure)} of ${formatCurrency(mp.allocatedAmount || mp.totalAllocated)} paid to vendors`
+            : `${formatCurrency(mp.totalRecommendedAmount)} of ${formatCurrency(mp.allocatedAmount || mp.totalAllocated)} recommended`}
+        </p>
+      </div>
+
+      <dl
+        className={cn(
+          'grid grid-cols-4 gap-2 border-t pt-3 max-[380px]:grid-cols-2 max-[380px]:gap-y-3',
+          list && 'min-[900px]:border-t-0 min-[900px]:pt-0'
         )}
-      </div>
-
-      <div className="mp-stats">
-        <div className="stat-row">
-          <div className="stat-item">
-            <span className="stat-label">Allocated</span>
-            <span className="stat-value">
-              {formatCurrency(mp.allocatedAmount || mp.totalAllocated)}
-            </span>
-          </div>
-          <div className="stat-item">
-            <span className="stat-label">Recorded expenditure</span>
-            <span className="stat-value">{formatCurrency(mp.totalExpenditure)}</span>
-          </div>
-        </div>
-
-        {showWarning && (
-          <div className="payment-warning">
-            <FiAlertTriangle />
-            <span>{formatCurrency(inProgressPayments)} recorded on ongoing works</span>
-          </div>
-        )}
-
-        <div className="utilization-section">
-          <div className="utilization-header">
-            <span className="utilization-label">
-              {mp.utilizationDefinition === 'vendor_expenditure_legacy'
-                ? 'Expenditure Rate'
-                : 'Fund Utilization'}{' '}
-              <InfoTooltip
-                content={
-                  mp.utilizationDefinition === 'vendor_expenditure_legacy'
-                    ? 'Legacy snapshot: recorded vendor expenditure divided by allocation. Recommendation-based utilization is being refreshed.'
-                    : 'MoSPI MP fund utilization: recommended amount divided by allocated amount. Vendor-payment expenditure is shown separately.'
-                }
-                position="top"
-                size="small"
-              />
-            </span>
-            <div
-              className={`utilization-badge utilization-${getUtilizationClass(utilizationPercentage)}`}
-            >
-              {getUtilizationIcon(utilizationPercentage)}
-              <span>{utilizationPercentage.toFixed(1)}%</span>
-            </div>
-          </div>
-          <div className="utilization-breakdown">
-            <div className="breakdown-item">
-              <FiDollarSign />
-              {mp.utilizationDefinition === 'vendor_expenditure_legacy' ? (
-                <span>
-                  ₹{formatCurrency(mp.totalExpenditure)} of ₹
-                  {formatCurrency(mp.allocatedAmount || mp.totalAllocated)} paid to vendors
-                </span>
-              ) : (
-                <span>
-                  ₹{formatCurrency(mp.totalRecommendedAmount)} of ₹
-                  {formatCurrency(mp.allocatedAmount || mp.totalAllocated)} recommended
-                </span>
-              )}
-            </div>
-            <div className="breakdown-item">
-              <FiDollarSign />
-              <span>
-                {mp.utilizationDefinition === 'vendor_expenditure_legacy'
-                  ? 'Recommendation metrics refreshing'
-                  : `${mp.expenditurePercentage?.toFixed(1) || 0}% recorded expenditure rate`}
+      >
+        {[
+          ['Allocated', formatCurrency(mp.allocatedAmount || mp.totalAllocated)],
+          ['Spent', formatCurrency(mp.totalExpenditure)],
+          [
+            'Works done',
+            <>
+              {formatNumber(mp.completedWorksCount || 0)}
+              <span className="font-normal text-muted-foreground">
+                {' '}
+                / {formatNumber(mp.recommendedWorksCount || 0)}
               </span>
-            </div>
+            </>,
+          ],
+          ['Completion', `${completionRate.toFixed(0)}%`],
+        ].map(([label, value]) => (
+          <div key={label as string} className="min-w-0">
+            <dt className="whitespace-nowrap text-[0.6875rem] text-muted-foreground">{label}</dt>
+            <dd className="num mt-0.5 whitespace-nowrap text-sm font-semibold text-foreground">
+              {value}
+            </dd>
           </div>
-          <div className="utilization-bar">
-            <div
-              className={`utilization-fill utilization-${getUtilizationClass(utilizationPercentage)}`}
-              style={{ width: `${Math.min(utilizationPercentage, 100)}%` }}
-            ></div>
-          </div>
-        </div>
+        ))}
+      </dl>
 
-        <div className="works-section">
-          <div className="works-stat">
-            <FiCheckCircle className="works-icon completed" />
-            <span className="works-label">Completed</span>
-            <span className="works-count">{formatNumber(mp.completedWorksCount || 0)}</span>
-          </div>
-          <div className="works-stat">
-            <FiTarget className="works-icon recommended" />
-            <span className="works-label">Recommended</span>
-            <span className="works-count">{formatNumber(mp.recommendedWorksCount || 0)}</span>
-          </div>
-          <div className="completion-rate">
-            <span className="completion-label">Completion Rate</span>
-            <span
-              className={`completion-value ${completionRate >= 70 ? 'high' : completionRate >= 50 ? 'medium' : 'low'}`}
-            >
-              {completionRate.toFixed(1)}%
-            </span>
-          </div>
+      {showWarning && (
+        <div
+          className={cn(
+            'flex items-center gap-1.5 rounded-md bg-level-medium-bg px-2 py-1.5 text-xs text-amber-800',
+            list && 'min-[900px]:col-span-full'
+          )}
+        >
+          <TriangleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>{formatCurrency(inProgressPayments)} recorded on ongoing works</span>
         </div>
-      </div>
-
-      <div className="mp-card-footer">
-        <span className="view-details">View Details →</span>
-      </div>
+      )}
     </Link>
   )
 }

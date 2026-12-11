@@ -1,8 +1,8 @@
 import { useState, useEffect } from 'react'
-import { FiLoader, FiRefreshCw } from 'react-icons/fi'
+import { LoaderCircle, RefreshCw } from 'lucide-react'
 import SkeletonLoader from './SkeletonLoader'
 import { Button } from '@/components/ui/button'
-import './LoadingState.css'
+import { cn } from '@/lib/utils'
 
 type LoadingType = 'default' | 'skeleton' | 'table' | 'chart' | 'minimal' | 'inline'
 type LoadingSize = 'small' | 'medium' | 'large'
@@ -17,6 +17,23 @@ type LoadingStateProps = {
   onTimeout?: () => void
   className?: string
   forceTimeout?: boolean
+}
+
+const SPINNER_SIZE: Record<LoadingSize, string> = {
+  small: 'h-5 w-5',
+  medium: 'h-8 w-8',
+  large: 'h-10 w-10',
+}
+
+const WRAPPER_BY_TYPE: Partial<Record<LoadingType, string>> = {
+  table: 'min-h-[360px] w-full rounded-xl border bg-card',
+  chart: 'min-h-[300px] w-full rounded-xl border bg-card',
+}
+
+const WRAPPER_BY_SIZE: Record<LoadingSize, string> = {
+  small: 'p-4',
+  medium: 'px-4 py-6 sm:p-8',
+  large: 'min-h-[180px] px-4 py-8 sm:min-h-[240px] sm:p-12',
 }
 
 const LoadingState = ({
@@ -59,16 +76,17 @@ const LoadingState = ({
 
   if (forceTimeout || hasTimedOut) {
     return (
-      <div className={`loading-state loading-timeout ${className}`}>
-        <div className="loading-timeout-content">
-          <FiRefreshCw className="loading-timeout-icon" />
-          <h3>Taking longer than expected</h3>
-          <p>The request is taking longer than usual. This might be due to high server load.</p>
-          <Button
-            variant="default"
-            className="loading-retry-btn"
-            onClick={() => window.location.reload()}
-          >
+      <div
+        role="alert"
+        className={cn('flex flex-col items-center justify-center px-4 py-8 sm:p-12', className)}
+      >
+        <div className="flex w-full max-w-[480px] flex-col items-center gap-3 rounded-xl border bg-card p-4 text-center sm:p-6">
+          <RefreshCw className="h-6 w-6 text-muted-foreground" aria-hidden="true" />
+          <h3 className="font-sans text-lg font-semibold">Taking longer than expected</h3>
+          <p className="text-sm text-muted-foreground">
+            The request is taking longer than usual. This might be due to high server load.
+          </p>
+          <Button variant="default" className="mt-1" onClick={() => window.location.reload()}>
             Refresh Page
           </Button>
         </div>
@@ -89,47 +107,76 @@ const LoadingState = ({
 
       case 'minimal':
         return (
-          <div className="loading-minimal">
-            <FiLoader className="loading-spinner-minimal" />
-          </div>
+          <span className="inline-flex items-center justify-center p-2">
+            <LoaderCircle
+              className="h-4 w-4 animate-spin text-primary motion-reduce:animate-none"
+              aria-hidden="true"
+            />
+            <span className="sr-only">{message}</span>
+          </span>
         )
 
       case 'inline':
         return (
-          <div className="loading-inline">
-            <FiLoader className="loading-spinner-inline" />
+          <span className="inline-flex items-center gap-2 py-1 text-sm font-medium text-muted-foreground">
+            <LoaderCircle
+              className="h-4 w-4 animate-spin text-primary motion-reduce:animate-none"
+              aria-hidden="true"
+            />
             <span>
               {message}
               {dots}
             </span>
-          </div>
+          </span>
         )
 
       default:
         return (
-          <div className="loading-default">
-            <div className="loading-spinner-container">
-              <FiLoader className={`loading-spinner loading-spinner-${size}`} />
-              {showProgress && (
-                <div className="loading-progress">
-                  <div className="loading-progress-bar" style={{ width: `${roundedProgress}%` }} />
-                </div>
+          <div className="flex flex-col items-center gap-3">
+            <LoaderCircle
+              className={cn(
+                'animate-spin text-primary motion-reduce:animate-none',
+                SPINNER_SIZE[size]
               )}
-            </div>
-            <div className="loading-message">
-              <p>
+              aria-hidden="true"
+            />
+            {showProgress && (
+              <div className="h-1.5 w-[120px] overflow-hidden rounded-full border bg-muted sm:w-[140px]">
+                <div
+                  className="h-full rounded-full bg-primary transition-[width] duration-500"
+                  style={{ width: `${roundedProgress}%` }}
+                />
+              </div>
+            )}
+            <div className="flex flex-col gap-1">
+              <p className="m-0 text-sm font-medium text-muted-foreground">
                 {message}
                 {dots}
               </p>
-              {showProgress && <span className="loading-percentage">{roundedProgress}%</span>}
+              {showProgress && (
+                <span className="num text-xs text-muted-foreground">{roundedProgress}%</span>
+              )}
             </div>
           </div>
         )
     }
   }
 
+  const isBlock = type !== 'minimal' && type !== 'inline'
+  const isSkeleton = type === 'skeleton' || type === 'table' || type === 'chart'
+
   return (
-    <div className={`loading-state loading-${type} loading-${size} ${className}`}>
+    <div
+      role="status"
+      aria-live="polite"
+      className={cn(
+        'flex flex-col justify-center',
+        isSkeleton ? 'items-stretch' : 'items-center text-center',
+        isBlock ? WRAPPER_BY_SIZE[size] : 'p-0',
+        WRAPPER_BY_TYPE[type],
+        className
+      )}
+    >
       {renderLoadingContent()}
     </div>
   )

@@ -1,9 +1,8 @@
-import { useState } from 'react'
-import { FiDownload, FiFileText, FiDatabase } from 'react-icons/fi'
+import { useEffect, useRef, useState } from 'react'
+import { Download, FileText, Database, ChevronDown, LoaderCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useFilters } from '../../../../contexts/FilterContext'
 import { useAnalytics } from '../../../../hooks/useAnalytics'
-import './ExportButton.css'
 
 const ExportButton = ({
   type = 'completed-works', // 'completed-works', 'recommended-works', 'expenditures', 'mp-summary'
@@ -16,6 +15,24 @@ const ExportButton = ({
   const [showDropdown, setShowDropdown] = useState(false)
   const { filters } = useFilters()
   const { trackExport } = useAnalytics()
+  const containerRef = useRef<HTMLDivElement>(null)
+
+  // Close the menu on outside click or Escape
+  useEffect(() => {
+    if (!showDropdown) return undefined
+    const onDown = (e: PointerEvent) => {
+      if (!containerRef.current?.contains(e.target as Node)) setShowDropdown(false)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowDropdown(false)
+    }
+    document.addEventListener('pointerdown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('pointerdown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [showDropdown])
 
   const handleExport = async exportType => {
     setIsExporting(true)
@@ -76,71 +93,77 @@ const ExportButton = ({
 
   if (variant === 'dropdown') {
     return (
-      <div className="export-dropdown-container">
+      <div ref={containerRef} className="relative inline-block">
         <Button
-          className={`export-dropdown-button ${showDropdown ? 'active' : ''}`}
+          className="group"
+          aria-expanded={showDropdown}
+          aria-haspopup="menu"
           onClick={() => setShowDropdown(!showDropdown)}
           disabled={isExporting}
           variant="outline"
         >
-          <FiDownload />
+          <Download aria-hidden="true" />
           <span>{label || 'Export'}</span>
-          <svg
-            className={`dropdown-arrow ${showDropdown ? 'rotated' : ''}`}
-            width="12"
-            height="12"
-            viewBox="0 0 12 12"
-          >
-            <path d="M2 4l4 4 4-4" stroke="currentColor" strokeWidth="2" fill="none" />
-          </svg>
+          <ChevronDown
+            aria-hidden="true"
+            className="text-muted-foreground transition-transform group-aria-expanded:rotate-180"
+          />
         </Button>
 
         {showDropdown && (
-          <div className="export-dropdown-menu">
+          <div
+            role="menu"
+            className="absolute left-0 top-full z-[100] mt-1 flex min-w-[200px] flex-col overflow-hidden rounded-md border bg-popover p-1 shadow-lg md:left-auto md:right-0"
+          >
             <Button
-              className="dropdown-item"
+              role="menuitem"
+              className="h-9 justify-start px-3 font-normal [&_svg]:text-muted-foreground"
               onClick={() => handleExport('completed-works')}
               disabled={isExporting}
               variant="ghost"
             >
-              <FiFileText />
+              <FileText aria-hidden="true" />
               <span>Completed Works (CSV)</span>
             </Button>
             <Button
-              className="dropdown-item"
+              role="menuitem"
+              className="h-9 justify-start px-3 font-normal [&_svg]:text-muted-foreground"
               onClick={() => handleExport('recommended-works')}
               disabled={isExporting}
               variant="ghost"
             >
-              <FiFileText />
+              <FileText aria-hidden="true" />
               <span>Recommended Works (CSV)</span>
             </Button>
             <Button
-              className="dropdown-item"
+              role="menuitem"
+              className="h-9 justify-start px-3 font-normal [&_svg]:text-muted-foreground"
               onClick={() => handleExport('expenditures')}
               disabled={isExporting}
               variant="ghost"
             >
-              <FiFileText />
+              <FileText aria-hidden="true" />
               <span>Expenditures (CSV)</span>
             </Button>
             <Button
-              className="dropdown-item"
+              role="menuitem"
+              className="h-9 justify-start px-3 font-normal [&_svg]:text-muted-foreground"
               onClick={() => handleExport('mp-summary')}
               disabled={isExporting}
               variant="ghost"
             >
-              <FiFileText />
+              <FileText aria-hidden="true" />
               <span>MP Summary (CSV)</span>
             </Button>
             {data && (
               <Button
-                className="dropdown-item"
+                role="menuitem"
+                className="h-9 justify-start px-3 font-normal [&_svg]:text-muted-foreground"
                 onClick={() => handleExport('json')}
                 disabled={isExporting}
                 variant="ghost"
               >
-                <FiDatabase />
+                <Database aria-hidden="true" />
                 <span>Current Data (JSON)</span>
               </Button>
             )}
@@ -169,7 +192,6 @@ const ExportButton = ({
 
   return (
     <Button
-      className={`export-button ${variant} ${isExporting ? 'exporting' : ''}`}
       onClick={() => handleExport(type)}
       disabled={isExporting}
       title={isExporting ? 'Exporting...' : `Export as CSV`}
@@ -177,12 +199,12 @@ const ExportButton = ({
     >
       {isExporting ? (
         <>
-          <div className="loading-spinner"></div>
+          <LoaderCircle className="animate-spin" aria-hidden="true" />
           <span>Exporting...</span>
         </>
       ) : (
         <>
-          <FiDownload />
+          <Download aria-hidden="true" />
           <span>{getButtonLabel()}</span>
         </>
       )}

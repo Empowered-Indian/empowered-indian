@@ -2,7 +2,6 @@ import { Navigate, useLocation } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { useAuth } from '../../hooks/useAuth'
 import { Button } from '@/components/ui/button'
-import './ProtectedRoute.css'
 
 interface ProtectedRouteProps {
   children: ReactNode

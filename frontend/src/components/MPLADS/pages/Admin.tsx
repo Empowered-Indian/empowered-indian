@@ -1,25 +1,62 @@
 import { useState, useEffect, useCallback } from 'react'
 import {
-  FiMessageSquare,
-  FiAlertTriangle,
-  FiCheck,
-  FiClock,
-  FiX,
-  FiPlay,
-  FiRefreshCw,
-  FiFilter,
-  FiChevronLeft,
-  FiChevronRight,
-  FiTrash2,
-  FiLogOut,
-} from 'react-icons/fi'
+  Check,
+  Clock,
+  LogOut,
+  MessageSquare,
+  Play,
+  RefreshCw,
+  Trash2,
+  TriangleAlert,
+  X,
+} from 'lucide-react'
 import toast from 'react-hot-toast'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../../hooks/useAuth'
 import { API_BASE_URL } from '../../../utils/constants/api'
-import './Admin.css'
 import { getSubscribers } from '../../../services/api/mailingList'
 import { Button } from '@/components/ui/button'
+import { NativeSelect } from '@/components/ui/native-select'
+import { cn } from '@/lib/utils'
+import { Pagination as SharedPagination } from '@/components/common/data'
+
+// Status pill colours (same palette as before the Tailwind migration).
+const STATUS_CLASS = {
+  'status-open': 'bg-blue-100 text-blue-800',
+  'status-progress': 'bg-amber-100 text-amber-800',
+  'status-resolved': 'bg-emerald-100 text-emerald-800',
+  'status-closed': 'bg-gray-100 text-gray-700',
+  'status-reported': 'bg-red-100 text-red-800',
+  'status-investigating': 'bg-amber-400 text-amber-800',
+  'status-fixed': 'bg-emerald-100 text-emerald-800',
+  'status-invalid': 'bg-gray-100 text-gray-500',
+}
+const PRIORITY_CLASS = {
+  low: 'bg-emerald-100 text-emerald-800',
+  medium: 'bg-amber-100 text-amber-800',
+  high: 'bg-red-100 text-red-800',
+}
+
+const iconSm = 'h-4 w-4 shrink-0'
+const statusBadgeClass = 'flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium'
+const metaTagClass = 'rounded px-2 py-1 text-xs font-medium capitalize'
+const sectionHeaderClass =
+  'flex flex-col items-start gap-4 border-b bg-slate-50 px-4 py-6 md:flex-row md:items-center md:justify-between md:px-8'
+const sectionTitleClass = 'font-sans m-0 text-2xl font-semibold text-slate-800'
+const filtersClass =
+  'flex flex-col flex-wrap gap-4 border-b bg-slate-50 px-4 py-6 md:flex-row md:px-8'
+const filterGroupClass = 'flex flex-col gap-1 md:min-w-[150px]'
+const filterLabelClass = 'text-sm font-medium text-gray-700'
+const listClass = 'p-4 md:p-8'
+const emptyClass = 'p-12 text-center text-lg text-slate-500'
+const cardClass =
+  'mb-4 rounded-lg border bg-white transition-all hover:border-slate-300 hover:shadow-md'
+const cardHeaderClass =
+  'flex flex-col items-start gap-4 px-6 pb-3 pt-6 md:flex-row md:items-start md:justify-between md:gap-0'
+const cardTitleClass = 'font-sans m-0 mb-2 text-lg font-semibold text-slate-800'
+const detailsClass = 'flex flex-wrap gap-4 text-sm text-gray-500'
+const actionsClass =
+  'flex flex-col flex-wrap gap-2 border-t border-slate-100 px-6 pb-6 pt-4 md:flex-row'
 
 type FeedbackFilters = {
   status: string
@@ -353,35 +390,75 @@ const Admin = () => {
       if (type === 'feedback') {
         switch (status) {
           case 'open':
-            return { icon: <FiClock />, className: 'status-open', label: 'Open' }
+            return {
+              icon: <Clock className={iconSm} aria-hidden="true" />,
+              className: 'status-open',
+              label: 'Open',
+            }
           case 'in_progress':
-            return { icon: <FiPlay />, className: 'status-progress', label: 'In Progress' }
+            return {
+              icon: <Play className={iconSm} aria-hidden="true" />,
+              className: 'status-progress',
+              label: 'In Progress',
+            }
           case 'resolved':
-            return { icon: <FiCheck />, className: 'status-resolved', label: 'Resolved' }
+            return {
+              icon: <Check className={iconSm} aria-hidden="true" />,
+              className: 'status-resolved',
+              label: 'Resolved',
+            }
           case 'closed':
-            return { icon: <FiX />, className: 'status-closed', label: 'Closed' }
+            return {
+              icon: <X className={iconSm} aria-hidden="true" />,
+              className: 'status-closed',
+              label: 'Closed',
+            }
           default:
-            return { icon: <FiClock />, className: 'status-open', label: status }
+            return {
+              icon: <Clock className={iconSm} aria-hidden="true" />,
+              className: 'status-open',
+              label: status,
+            }
         }
       } else {
         switch (status) {
           case 'reported':
-            return { icon: <FiAlertTriangle />, className: 'status-reported', label: 'Reported' }
+            return {
+              icon: <TriangleAlert className={iconSm} aria-hidden="true" />,
+              className: 'status-reported',
+              label: 'Reported',
+            }
           case 'investigating':
-            return { icon: <FiPlay />, className: 'status-investigating', label: 'Investigating' }
+            return {
+              icon: <Play className={iconSm} aria-hidden="true" />,
+              className: 'status-investigating',
+              label: 'Investigating',
+            }
           case 'fixed':
-            return { icon: <FiCheck />, className: 'status-fixed', label: 'Fixed' }
+            return {
+              icon: <Check className={iconSm} aria-hidden="true" />,
+              className: 'status-fixed',
+              label: 'Fixed',
+            }
           case 'invalid':
-            return { icon: <FiX />, className: 'status-invalid', label: 'Invalid' }
+            return {
+              icon: <X className={iconSm} aria-hidden="true" />,
+              className: 'status-invalid',
+              label: 'Invalid',
+            }
           default:
-            return { icon: <FiAlertTriangle />, className: 'status-reported', label: status }
+            return {
+              icon: <TriangleAlert className={iconSm} aria-hidden="true" />,
+              className: 'status-reported',
+              label: status,
+            }
         }
       }
     }
 
     const config = getStatusConfig()
     return (
-      <span className={`status-badge ${config.className}`}>
+      <span className={cn(statusBadgeClass, STATUS_CLASS[config.className])}>
         {config.icon}
         {config.label}
       </span>
@@ -399,74 +476,69 @@ const Admin = () => {
     if (!pagination || pagination.totalPages <= 1) return null
 
     return (
-      <div className="pagination">
-        <Button
-          onClick={() => onPageChange(pagination.currentPage - 1)}
-          disabled={!pagination.hasPrevPage}
-          className="pagination-button gap-2"
-          variant="outline"
-        >
-          <FiChevronLeft />
-          Previous
-        </Button>
-
-        <span className="pagination-info">
-          Page {pagination.currentPage} of {pagination.totalPages}({pagination.totalItems} total)
-        </span>
-
-        <Button
-          onClick={() => onPageChange(pagination.currentPage + 1)}
-          disabled={!pagination.hasNextPage}
-          className="pagination-button gap-2"
-          variant="outline"
-        >
-          Next
-          <FiChevronRight />
-        </Button>
+      <div className="mt-8 border-t pt-4">
+        <SharedPagination
+          className="mt-0"
+          page={pagination.currentPage || 1}
+          totalPages={pagination.totalPages || 1}
+          onPageChange={onPageChange}
+        />
+        <p className="num mt-2 text-center text-sm text-gray-500">{pagination.totalItems} total</p>
       </div>
     )
   }
 
   return (
-    <div className="admin-page">
-      <div className="admin-header">
-        <div className="admin-header-content">
-          <div className="admin-title">
-            <h1>Admin Dashboard</h1>
-            <p>Manage feedback submissions and data issue reports</p>
+    <div className="mx-auto min-h-screen max-w-[1200px] bg-slate-50 px-2 py-4 md:px-4 md:py-8">
+      <div className="mb-8">
+        <div className="flex flex-col flex-wrap items-start gap-6 md:flex-row md:items-center md:justify-between md:gap-4">
+          <div className="w-full text-center md:w-auto md:text-left">
+            <h1 className="mb-2 text-[2rem] font-bold text-slate-800 md:text-[2.5rem]">
+              Admin Dashboard
+            </h1>
+            <p className="text-lg text-slate-500">
+              Manage feedback submissions and data issue reports
+            </p>
           </div>
-          <div className="admin-user-info">
-            <div className="user-details">
-              <span className="user-name">{user?.name || user?.email}</span>
-              <span className="user-role">{user?.role}</span>
+          <div className="flex w-full items-center justify-between gap-4 md:w-auto md:justify-start">
+            <div className="flex flex-col items-start gap-1 md:items-end">
+              <span className="text-sm font-semibold text-slate-800">
+                {user?.name || user?.email}
+              </span>
+              <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-500">
+                {user?.role}
+              </span>
             </div>
-            <Button onClick={handleLogout} className="logout-button gap-2" variant="ghost">
-              <FiLogOut />
+            <Button onClick={handleLogout} className="gap-2" variant="ghost">
+              <LogOut className={iconSm} aria-hidden="true" />
               Logout
             </Button>
           </div>
         </div>
       </div>
 
-      <div className="admin-tabs">
+      <div className="mb-8 flex flex-col justify-center gap-2 rounded-xl bg-white p-2 shadow-sm md:flex-row md:gap-0">
         <Button
-          className={`tab-button gap-2 ${activeTab === 'feedback' ? 'active' : ''}`}
+          className={cn('gap-2', activeTab === 'feedback' && 'bg-muted text-foreground')}
+          aria-pressed={activeTab === 'feedback'}
           onClick={() => setActiveTab('feedback')}
           variant="ghost"
         >
-          <FiMessageSquare />
+          <MessageSquare className={iconSm} aria-hidden="true" />
           Feedback ({feedbackPagination.totalItems || 0})
         </Button>
         <Button
-          className={`tab-button gap-2 ${activeTab === 'data-issues' ? 'active' : ''}`}
+          className={cn('gap-2', activeTab === 'data-issues' && 'bg-muted text-foreground')}
+          aria-pressed={activeTab === 'data-issues'}
           onClick={() => setActiveTab('data-issues')}
           variant="ghost"
         >
-          <FiAlertTriangle />
+          <TriangleAlert className={iconSm} aria-hidden="true" />
           Data Issues ({issuesPagination.totalItems || 0})
         </Button>
         <Button
-          className={`tab-button gap-2 ${activeTab === 'subscribers' ? 'active' : ''}`}
+          className={cn('gap-2', activeTab === 'subscribers' && 'bg-muted text-foreground')}
+          aria-pressed={activeTab === 'subscribers'}
           onClick={() => setActiveTab('subscribers')}
           variant="ghost"
         >
@@ -474,27 +546,29 @@ const Admin = () => {
         </Button>
       </div>
 
-      <div className="admin-content">
+      <div className="overflow-hidden rounded-xl bg-white shadow-sm">
         {activeTab === 'feedback' && (
-          <div className="feedback-section">
-            <div className="section-header">
-              <h3>Feedback Submissions</h3>
+          <div>
+            <div className={sectionHeaderClass}>
+              <h3 className={sectionTitleClass}>Feedback Submissions</h3>
               <Button
                 onClick={() => fetchFeedback()}
-                className="refresh-button gap-2"
+                className="gap-2"
                 disabled={loading}
                 variant="outline"
               >
-                <FiRefreshCw className={loading ? 'spinning' : ''} />
+                <RefreshCw className={cn(iconSm, loading && 'animate-spin')} aria-hidden="true" />
                 Refresh
               </Button>
             </div>
 
             {/* Feedback Filters */}
-            <div className="filters">
-              <div className="filter-group">
-                <label htmlFor="feedback-status-filter">Status:</label>
-                <select
+            <div className={filtersClass}>
+              <div className={filterGroupClass}>
+                <label htmlFor="feedback-status-filter" className={filterLabelClass}>
+                  Status:
+                </label>
+                <NativeSelect
                   id="feedback-status-filter"
                   value={feedbackFilters.status}
                   onChange={e => handleFeedbackFilterChange('status', e.target.value)}
@@ -504,12 +578,14 @@ const Admin = () => {
                   <option value="in_progress">In Progress</option>
                   <option value="resolved">Resolved</option>
                   <option value="closed">Closed</option>
-                </select>
+                </NativeSelect>
               </div>
 
-              <div className="filter-group">
-                <label htmlFor="feedback-type-filter">Type:</label>
-                <select
+              <div className={filterGroupClass}>
+                <label htmlFor="feedback-type-filter" className={filterLabelClass}>
+                  Type:
+                </label>
+                <NativeSelect
                   id="feedback-type-filter"
                   value={feedbackFilters.type}
                   onChange={e => handleFeedbackFilterChange('type', e.target.value)}
@@ -519,12 +595,14 @@ const Admin = () => {
                   <option value="bug">Bug</option>
                   <option value="feature_request">Feature Request</option>
                   <option value="data_issue">Data Issue</option>
-                </select>
+                </NativeSelect>
               </div>
 
-              <div className="filter-group">
-                <label htmlFor="feedback-priority-filter">Priority:</label>
-                <select
+              <div className={filterGroupClass}>
+                <label htmlFor="feedback-priority-filter" className={filterLabelClass}>
+                  Priority:
+                </label>
+                <NativeSelect
                   id="feedback-priority-filter"
                   value={feedbackFilters.priority}
                   onChange={e => handleFeedbackFilterChange('priority', e.target.value)}
@@ -533,49 +611,58 @@ const Admin = () => {
                   <option value="low">Low</option>
                   <option value="medium">Medium</option>
                   <option value="high">High</option>
-                </select>
+                </NativeSelect>
               </div>
             </div>
 
             {/* Feedback List */}
-            <div className="submissions-list">
-              {loading && <div className="loading">Loading...</div>}
+            <div className={listClass}>
+              {loading && <div className={emptyClass}>Loading...</div>}
               {!loading && feedback.length === 0 && (
-                <div className="no-data">No feedback submissions found</div>
+                <div className={emptyClass}>No feedback submissions found</div>
               )}
               {!loading && feedback.length > 0 && (
                 <>
                   {feedback.map(item => (
-                    <div key={item._id} className="submission-card">
-                      <div className="submission-header">
-                        <div className="submission-title">
-                          <h4>{item.title}</h4>
-                          <div className="submission-meta">
-                            <span className="submission-type">{item.type.replace('_', ' ')}</span>
-                            <span className="submission-category">{item.category}</span>
-                            <span className="submission-priority priority-{item.priority}">
+                    <div key={item._id} className={cardClass}>
+                      <div className={cardHeaderClass}>
+                        <div>
+                          <h4 className={cardTitleClass}>{item.title}</h4>
+                          <div className="flex flex-wrap gap-3">
+                            <span className={cn(metaTagClass, 'bg-blue-100 text-blue-800')}>
+                              {item.type.replace('_', ' ')}
+                            </span>
+                            <span className={cn(metaTagClass, 'bg-gray-100 text-gray-700')}>
+                              {item.category}
+                            </span>
+                            <span
+                              className={cn(
+                                metaTagClass,
+                                'font-semibold',
+                                PRIORITY_CLASS[item.priority]
+                              )}
+                            >
                               {item.priority}
                             </span>
                           </div>
                         </div>
-                        <div className="submission-status">
+                        <div className="flex gap-2">
                           <StatusBadge status={item.status} type="feedback" />
                         </div>
                       </div>
 
-                      <div className="submission-body">
-                        <p className="submission-description">{item.description}</p>
-                        <div className="submission-details">
+                      <div className="px-6 pb-4">
+                        <p className="mb-4 leading-relaxed text-gray-700">{item.description}</p>
+                        <div className={detailsClass}>
                           <span>Submitted: {new Date(item.createdAt).toLocaleDateString()}</span>
                           {item.contactEmail && <span>Contact: {item.contactEmail}</span>}
                         </div>
                       </div>
 
-                      <div className="submission-actions">
+                      <div className={actionsClass}>
                         <Button
                           onClick={() => updateFeedbackStatus(item._id, 'in_progress')}
                           disabled={item.status === 'in_progress'}
-                          className="action-button progress"
                           variant="default"
                         >
                           Mark In Progress
@@ -583,7 +670,6 @@ const Admin = () => {
                         <Button
                           onClick={() => updateFeedbackStatus(item._id, 'resolved')}
                           disabled={item.status === 'resolved'}
-                          className="action-button resolved"
                           variant="default"
                         >
                           Mark Resolved
@@ -591,18 +677,17 @@ const Admin = () => {
                         <Button
                           onClick={() => updateFeedbackStatus(item._id, 'closed')}
                           disabled={item.status === 'closed'}
-                          className="action-button closed"
                           variant="outline"
                         >
                           Close
                         </Button>
                         <Button
                           onClick={() => deleteFeedback(item._id)}
-                          className="action-button delete gap-2"
+                          className="gap-2"
                           title="Delete feedback"
                           variant="destructive"
                         >
-                          <FiTrash2 />
+                          <Trash2 className={iconSm} aria-hidden="true" />
                           Delete
                         </Button>
                       </div>
@@ -619,25 +704,27 @@ const Admin = () => {
         )}
 
         {activeTab === 'data-issues' && (
-          <div className="data-issues-section">
-            <div className="section-header">
-              <h3>Data Issue Reports</h3>
+          <div>
+            <div className={sectionHeaderClass}>
+              <h3 className={sectionTitleClass}>Data Issue Reports</h3>
               <Button
                 onClick={() => fetchDataIssues()}
-                className="refresh-button gap-2"
+                className="gap-2"
                 disabled={loading}
                 variant="outline"
               >
-                <FiRefreshCw className={loading ? 'spinning' : ''} />
+                <RefreshCw className={cn(iconSm, loading && 'animate-spin')} aria-hidden="true" />
                 Refresh
               </Button>
             </div>
 
             {/* Data Issues Filters */}
-            <div className="filters">
-              <div className="filter-group">
-                <label htmlFor="issues-status-filter">Status:</label>
-                <select
+            <div className={filtersClass}>
+              <div className={filterGroupClass}>
+                <label htmlFor="issues-status-filter" className={filterLabelClass}>
+                  Status:
+                </label>
+                <NativeSelect
                   id="issues-status-filter"
                   value={issuesFilters.status}
                   onChange={e => handleIssuesFilterChange('status', e.target.value)}
@@ -647,12 +734,14 @@ const Admin = () => {
                   <option value="investigating">Investigating</option>
                   <option value="fixed">Fixed</option>
                   <option value="invalid">Invalid</option>
-                </select>
+                </NativeSelect>
               </div>
 
-              <div className="filter-group">
-                <label htmlFor="issues-type-filter">Issue Type:</label>
-                <select
+              <div className={filterGroupClass}>
+                <label htmlFor="issues-type-filter" className={filterLabelClass}>
+                  Issue Type:
+                </label>
+                <NativeSelect
                   id="issues-type-filter"
                   value={issuesFilters.issueType}
                   onChange={e => handleIssuesFilterChange('issueType', e.target.value)}
@@ -661,42 +750,44 @@ const Admin = () => {
                   <option value="incorrect_data">Incorrect Data</option>
                   <option value="missing_data">Missing Data</option>
                   <option value="outdated_data">Outdated Data</option>
-                </select>
+                </NativeSelect>
               </div>
             </div>
 
             {/* Data Issues List */}
-            <div className="submissions-list">
-              {loading && <div className="loading">Loading...</div>}
+            <div className={listClass}>
+              {loading && <div className={emptyClass}>Loading...</div>}
               {!loading && dataIssues.length === 0 && (
-                <div className="no-data">No data issues found</div>
+                <div className={emptyClass}>No data issues found</div>
               )}
               {!loading && dataIssues.length > 0 && (
                 <>
                   {dataIssues.map(item => (
-                    <div key={item._id} className="submission-card">
-                      <div className="submission-header">
-                        <div className="submission-title">
-                          <h4>
+                    <div key={item._id} className={cardClass}>
+                      <div className={cardHeaderClass}>
+                        <div>
+                          <h4 className={cardTitleClass}>
                             {item.issueType.replace('_', ' ')} - {item.mpName || 'General'}
                           </h4>
-                          <div className="submission-meta">
-                            <span className="submission-location">
+                          <div className="flex flex-wrap gap-3">
+                            <span className={cn(metaTagClass, 'bg-sky-100 text-sky-900')}>
                               {item.location || 'No location'}
                             </span>
                             {item.workId && (
-                              <span className="submission-work-id">Work ID: {item.workId}</span>
+                              <span className={cn(metaTagClass, 'bg-sky-50 text-sky-700')}>
+                                Work ID: {item.workId}
+                              </span>
                             )}
                           </div>
                         </div>
-                        <div className="submission-status">
+                        <div className="flex gap-2">
                           <StatusBadge status={item.status} type="issue" />
                         </div>
                       </div>
 
-                      <div className="submission-body">
-                        <p className="submission-description">{item.description}</p>
-                        <div className="submission-details">
+                      <div className="px-6 pb-4">
+                        <p className="mb-4 leading-relaxed text-gray-700">{item.description}</p>
+                        <div className={detailsClass}>
                           <span>Reported: {new Date(item.createdAt).toLocaleDateString()}</span>
                           {item.contactEmail && <span>Contact: {item.contactEmail}</span>}
                           {item.expectedValue && <span>Expected: {item.expectedValue}</span>}
@@ -704,11 +795,10 @@ const Admin = () => {
                         </div>
                       </div>
 
-                      <div className="submission-actions">
+                      <div className={actionsClass}>
                         <Button
                           onClick={() => updateDataIssueStatus(item._id, 'investigating')}
                           disabled={item.status === 'investigating'}
-                          className="action-button investigating"
                           variant="default"
                         >
                           Mark Investigating
@@ -716,7 +806,6 @@ const Admin = () => {
                         <Button
                           onClick={() => updateDataIssueStatus(item._id, 'fixed')}
                           disabled={item.status === 'fixed'}
-                          className="action-button fixed"
                           variant="default"
                         >
                           Mark Fixed
@@ -724,18 +813,17 @@ const Admin = () => {
                         <Button
                           onClick={() => updateDataIssueStatus(item._id, 'invalid')}
                           disabled={item.status === 'invalid'}
-                          className="action-button invalid"
                           variant="outline"
                         >
                           Mark Invalid
                         </Button>
                         <Button
                           onClick={() => deleteDataIssue(item._id)}
-                          className="action-button delete gap-2"
+                          className="gap-2"
                           title="Delete data issue"
                           variant="destructive"
                         >
-                          <FiTrash2 />
+                          <Trash2 className={iconSm} aria-hidden="true" />
                           Delete
                         </Button>
                       </div>
@@ -749,24 +837,26 @@ const Admin = () => {
         )}
 
         {activeTab === 'subscribers' && (
-          <div className="subscribers-section">
-            <div className="section-header">
-              <h3>Mailing List Subscribers</h3>
+          <div>
+            <div className={sectionHeaderClass}>
+              <h3 className={sectionTitleClass}>Mailing List Subscribers</h3>
               <Button
                 onClick={() => fetchSubscribers()}
-                className="refresh-button gap-2"
+                className="gap-2"
                 disabled={loading}
                 variant="outline"
               >
-                <FiRefreshCw className={loading ? 'spinning' : ''} />
+                <RefreshCw className={cn(iconSm, loading && 'animate-spin')} aria-hidden="true" />
                 Refresh
               </Button>
             </div>
 
-            <div className="filters">
-              <div className="filter-group">
-                <label htmlFor="subs-verified-filter">Verified:</label>
-                <select
+            <div className={filtersClass}>
+              <div className={filterGroupClass}>
+                <label htmlFor="subs-verified-filter" className={filterLabelClass}>
+                  Verified:
+                </label>
+                <NativeSelect
                   id="subs-verified-filter"
                   value={subsFilters.verified}
                   onChange={e => handleSubsFilterChange('verified', e.target.value)}
@@ -774,11 +864,13 @@ const Admin = () => {
                   <option value="">All</option>
                   <option value="true">Verified</option>
                   <option value="false">Unverified</option>
-                </select>
+                </NativeSelect>
               </div>
-              <div className="filter-group">
-                <label htmlFor="subs-active-filter">Active:</label>
-                <select
+              <div className={filterGroupClass}>
+                <label htmlFor="subs-active-filter" className={filterLabelClass}>
+                  Active:
+                </label>
+                <NativeSelect
                   id="subs-active-filter"
                   value={subsFilters.active}
                   onChange={e => handleSubsFilterChange('active', e.target.value)}
@@ -786,12 +878,12 @@ const Admin = () => {
                   <option value="">All</option>
                   <option value="true">Active</option>
                   <option value="false">Inactive</option>
-                </select>
+                </NativeSelect>
               </div>
             </div>
 
             {subsStats && (
-              <div className="subs-stats">
+              <div className="flex flex-wrap gap-x-6 gap-y-1 px-4 pt-4 text-sm text-gray-700 md:px-8">
                 <div>Total: {subsStats.total}</div>
                 <div>Verified: {subsStats.verified}</div>
                 <div>Unverified: {subsStats.unverified}</div>
@@ -801,46 +893,56 @@ const Admin = () => {
               </div>
             )}
 
-            <div className="submissions-list">
-              {loading && <div className="loading">Loading...</div>}
+            <div className={listClass}>
+              {loading && <div className={emptyClass}>Loading...</div>}
               {!loading && subscribers.length === 0 && (
-                <div className="no-data">No subscribers found</div>
+                <div className={emptyClass}>No subscribers found</div>
               )}
               {!loading && subscribers.length > 0 && (
                 <>
                   {subscribers.map(s => (
-                    <div key={s._id || s.email} className="submission-card">
-                      <div className="submission-header">
-                        <div className="submission-title">
-                          <h4>{s.email}</h4>
-                          <div className="submission-meta">
-                            <span className="submission-type">
+                    <div key={s._id || s.email} className={cardClass}>
+                      <div className={cardHeaderClass}>
+                        <div>
+                          <h4 className={cardTitleClass}>{s.email}</h4>
+                          <div className="flex flex-wrap gap-3">
+                            <span className={cn(metaTagClass, 'bg-blue-100 text-blue-800')}>
                               Subscribed:{' '}
                               {s.subscribedAt ? new Date(s.subscribedAt).toLocaleDateString() : '-'}
                             </span>
                             {s.verifiedAt && (
-                              <span className="submission-category">
+                              <span className={cn(metaTagClass, 'bg-gray-100 text-gray-700')}>
                                 Verified: {new Date(s.verifiedAt).toLocaleDateString()}
                               </span>
                             )}
                           </div>
                         </div>
-                        <div className="submission-status">
+                        <div className="flex gap-2">
                           <span
-                            className={`status-badge ${s.isVerified ? 'status-resolved' : 'status-open'}`}
+                            className={cn(
+                              statusBadgeClass,
+                              STATUS_CLASS[s.isVerified ? 'status-resolved' : 'status-open']
+                            )}
                           >
-                            {s.isVerified ? <FiCheck /> : <FiClock />}
+                            {s.isVerified ? (
+                              <Check className={iconSm} aria-hidden="true" />
+                            ) : (
+                              <Clock className={iconSm} aria-hidden="true" />
+                            )}
                             {s.isVerified ? 'Verified' : 'Pending'}
                           </span>
                           <span
-                            className={`status-badge ${s.isActive ? 'status-progress' : 'status-closed'}`}
+                            className={cn(
+                              statusBadgeClass,
+                              STATUS_CLASS[s.isActive ? 'status-progress' : 'status-closed']
+                            )}
                           >
                             {s.isActive ? 'Active' : 'Inactive'}
                           </span>
                         </div>
                       </div>
-                      <div className="submission-body">
-                        <div className="submission-details">
+                      <div className="px-6 pb-4">
+                        <div className={detailsClass}>
                           {s.ipAddress && <span>IP: {s.ipAddress}</span>}
                           {s.source && <span>Source: {s.source}</span>}
                         </div>

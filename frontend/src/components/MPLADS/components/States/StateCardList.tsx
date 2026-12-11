@@ -1,264 +1,183 @@
-import * as React from 'react'
-import { useMemo, useState } from 'react'
-import './StateCardList.css'
-import { formatINRCompact } from '../../../../utils/formatters'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import { cn } from '@/lib/utils'
+import { DataTable, formatAmount, type Column as DataColumn } from '@/components/common/data'
+import { getUtilizationLevel } from '../../../../utils/utilization'
 
-type ColumnAlign = React.CSSProperties['textAlign']
+type SortKey =
+  | 'id'
+  | 'state'
+  | 'mpCount'
+  | 'totalAllocated'
+  | 'totalExpenditure'
+  | 'utilizationPercentage'
+  | 'totalWorksCompleted'
+  | 'recommendedWorksCount'
 
-type ColumnConfig = {
-  key: string
-  label: string
-  width: string
-  minWidth: number
-  align: ColumnAlign
+type Column = { key: SortKey; label: string; numeric: boolean }
+
+const COLUMNS: Column[] = [
+  { key: 'id', label: '#', numeric: true },
+  { key: 'state', label: 'State / UT', numeric: false },
+  { key: 'mpCount', label: 'MPs', numeric: true },
+  { key: 'totalAllocated', label: 'Allocated', numeric: true },
+  { key: 'totalExpenditure', label: 'Spent', numeric: true },
+  { key: 'utilizationPercentage', label: 'Utilization', numeric: true },
+  { key: 'totalWorksCompleted', label: 'Works completed', numeric: true },
+  { key: 'recommendedWorksCount', label: 'Works recommended', numeric: true },
+]
+
+const levelText = {
+  high: 'text-level-high-fg',
+  medium: 'text-level-medium-fg',
+  low: 'text-level-low-fg',
 }
+const levelFill = { high: 'bg-level-high', medium: 'bg-level-medium', low: 'bg-level-low' }
 
-const StateCardList = ({ states = [], onSortedStatesChange }) => {
-  const clonedStates = states
+const formatCount = (n: number | null) =>
+  n == null ? '—' : new Intl.NumberFormat('en-IN').format(n)
+
+const slugFor = (name: string) => name.toLowerCase().replace(/\s+/g, '-')
+
+const normalizeRow = (s: any) => ({
+  state: s.state || s.name || 'Unknown',
+  mpCount: s.mpCount ?? s.totalMPs ?? 0,
+  totalAllocated: s.totalAllocated ?? null,
+  totalExpenditure: s.totalExpenditure ?? null,
+  utilizationPercentage: Number(s.utilizationPercentage) || 0,
+  totalWorksCompleted: s.totalWorksCompleted ?? s.completedWorksCount ?? 0,
+  recommendedWorksCount: s.recommendedWorksCount ?? s.totalWorksRecommended ?? null,
+  raw: s,
+})
+
+const StateCardList = ({ states = [], onSortedStatesChange }: any) => {
   const navigate = useNavigate()
-
-  const [sortConfig, setSortConfig] = useState({ key: 'state', direction: 'asc' })
-
-  const columns: ColumnConfig[] = [
-    { key: 'id', label: 'ID', width: '3%', minWidth: 40, align: 'center' },
-    { key: 'state', label: 'State / UT', width: '35%', minWidth: 160, align: 'left' },
-    { key: 'mpCount', label: 'MPs', width: '10%', minWidth: 70, align: 'center' },
-    {
-      key: 'totalAllocated',
-      label: 'Total Allocated',
-      width: '10%',
-      minWidth: 120,
-      align: 'center',
-    },
-    {
-      key: 'totalExpenditure',
-      label: 'Total Expenditure',
-      width: '10%',
-      minWidth: 120,
-      align: 'center',
-    },
-    {
-      key: 'utilizationPercentage',
-      label: 'Fund Utilization',
-      width: '10%',
-      minWidth: 130,
-      align: 'center',
-    },
-    {
-      key: 'totalWorksCompleted',
-      label: 'Works Completed',
-      width: '10%',
-      minWidth: 130,
-      align: 'center',
-    },
-    {
-      key: 'recommendedWorksCount',
-      label: 'Works Recommended',
-      width: '10%',
-      minWidth: 150,
-      align: 'center',
-    },
-  ]
-
-  const normalizeRow = s => ({
-    state: s.state || 'Unknown',
-    mpCount: s.mpCount || 0,
-    totalAllocated: s.totalAllocated ?? null,
-    totalExpenditure: s.totalExpenditure ?? null,
-    utilizationPercentage: s.utilizationPercentage ?? 0,
-    totalWorksCompleted: s.totalWorksCompleted || 0,
-    recommendedWorksCount: s.recommendedWorksCount || 0,
-    raw: s,
+  const [sortConfig, setSortConfig] = useState<{ key: SortKey; direction: 'asc' | 'desc' }>({
+    key: 'state',
+    direction: 'asc',
   })
 
   const rows = useMemo(() => {
-    const mapped = clonedStates.map((s, i) => ({ ...normalizeRow(s), __origIndex: i }))
-
-    const baseOrder = [...mapped].sort((a, b) => {
-      const sa = (a.state || '').toString()
-      const sb = (b.state || '').toString()
-      return sa.localeCompare(sb)
-    })
-    const origToBaseId = new Map()
-    baseOrder.forEach((r, i) => origToBaseId.set(r.__origIndex, i + 1))
-    const withBaseIds = mapped.map(r => ({ ...r, id: origToBaseId.get(r.__origIndex) || 0 }))
+    const mapped = states.map(normalizeRow)
+    // Stable "#" column: position in alphabetical order.
+    const alpha = [...mapped].sort((a, b) => a.state.localeCompare(b.state))
+    const idOf = new Map(alpha.map((r, i) => [r, i + 1]))
+    const withIds = mapped.map(r => ({ ...r, id: idOf.get(r) || 0 }))
 
     const { key, direction } = sortConfig
-    const sortKey = key === 'id' ? 'id' : key
-
-    const sorted = [...withBaseIds].sort((a, b) => {
-      const va = a[sortKey]
-      const vb = b[sortKey]
-      if (va === null && vb === null) return 0
-      if (va === null) return 1
-      if (vb === null) return -1
-      if (typeof va === 'string') {
-        return direction === 'asc' ? va.localeCompare(vb) : vb.localeCompare(va)
-      }
-      if (typeof va === 'number') {
-        return direction === 'asc' ? va - vb : vb - va
-      }
-      return 0
+    const dir = direction === 'asc' ? 1 : -1
+    return withIds.sort((a, b) => {
+      const va = a[key]
+      const vb = b[key]
+      if (va == null && vb == null) return 0
+      if (va == null) return 1
+      if (vb == null) return -1
+      if (typeof va === 'string') return va.localeCompare(vb) * dir
+      return (va - vb) * dir
     })
+  }, [states, sortConfig])
 
-    if (onSortedStatesChange && typeof onSortedStatesChange === 'function') {
-      const sortedStatesData = sorted.map(row => row.raw)
-      onSortedStatesChange(sortedStatesData)
+  // Report the sorted order to the parent (PDF export) after render, never
+  // during it. The callback is read from a ref so a new function identity
+  // on each parent render can't retrigger the effect.
+  const onSortedRef = useRef(onSortedStatesChange)
+  onSortedRef.current = onSortedStatesChange
+  // Keyed on a signature of the order, so a parent passing a fresh but
+  // identical array each render doesn't trigger another update.
+  const rowsRef = useRef(rows)
+  rowsRef.current = rows
+  const orderSignature = rows.map(r => `${r.state}:${r.utilizationPercentage}`).join('|')
+  useEffect(() => {
+    if (typeof onSortedRef.current === 'function') {
+      onSortedRef.current(rowsRef.current.map(r => r.raw))
     }
+  }, [orderSignature])
 
-    return sorted
-  }, [clonedStates, sortConfig, onSortedStatesChange])
+  const requestSort = (key: SortKey) => {
+    setSortConfig(prev =>
+      prev.key === key
+        ? { key, direction: prev.direction === 'asc' ? 'desc' : 'asc' }
+        : { key, direction: key === 'state' || key === 'id' ? 'asc' : 'desc' }
+    )
+  }
 
-  const requestSort = key => {
-    setSortConfig(prev => {
-      if (prev.key === key) {
-        return { key, direction: prev.direction === 'asc' ? 'desc' : 'asc' }
+  type Row = (typeof rows)[number]
+  const cellFor = (key: SortKey, row: Row) => {
+    switch (key) {
+      case 'id':
+        return <span className="text-muted-foreground">{row.id}</span>
+      case 'state':
+        return (
+          <Link
+            to={`/mplads/states/${slugFor(row.state)}`}
+            onClick={e => e.stopPropagation()}
+            className="rounded font-semibold text-foreground no-underline hover:text-primary hover:underline"
+          >
+            {row.state}
+          </Link>
+        )
+      case 'mpCount':
+        return formatCount(row.mpCount)
+      case 'totalAllocated':
+        return formatAmount(row.totalAllocated)
+      case 'totalExpenditure':
+        return formatAmount(row.totalExpenditure)
+      case 'utilizationPercentage': {
+        const level = getUtilizationLevel(row.utilizationPercentage)
+        return (
+          <div className="inline-flex items-center justify-end gap-2">
+            <span className={cn('min-w-[3.25rem] font-semibold', levelText[level])}>
+              {row.utilizationPercentage.toFixed(1)}%
+            </span>
+            <span
+              className="block h-1.5 w-14 overflow-hidden rounded-full bg-muted"
+              aria-hidden="true"
+            >
+              <span
+                className={cn('block h-full rounded-full', levelFill[level])}
+                style={{
+                  width: `${Math.min(Math.max(row.utilizationPercentage, 0), 100)}%`,
+                }}
+              />
+            </span>
+          </div>
+        )
       }
-      return { key, direction: 'asc' }
-    })
+      case 'totalWorksCompleted':
+        return formatCount(row.totalWorksCompleted)
+      case 'recommendedWorksCount':
+        return formatCount(row.recommendedWorksCount)
+    }
   }
 
-  const onRowActivate = row => {
-    const stateSlug = row.state.toLowerCase().replace(/\s+/g, '-')
-    navigate(`/mplads/states/${stateSlug}`)
-  }
-
-  const getUtilizationClass = percentage => {
-    if (percentage >= 80) return 'high'
-    if (percentage >= 50) return 'medium'
-    return 'low'
-  }
+  const columns: DataColumn<Row>[] = COLUMNS.map(col => ({
+    key: col.key,
+    header: col.label,
+    numeric: col.numeric,
+    sortable: true,
+    className: cn('whitespace-nowrap', col.key === 'state' && 'w-[30%]'),
+    cell: row => cellFor(col.key, row),
+  }))
 
   return (
-    <div className="state-table-container" role="region" aria-label="States table">
-      <div className="state-table">
-        <div className="table-header-row">
-          {columns.map(col => (
-            <div
-              key={col.key}
-              className={`table-header-cell ${sortConfig.key === col.key ? 'sorted' : ''} align-${col.align}`}
-              style={{ width: col.width, textAlign: col.align, minWidth: col.minWidth }}
-              role="columnheader"
-              tabIndex={0}
-              onClick={() => requestSort(col.key)}
-              onKeyDown={e => {
-                if (e.key === 'Enter' || e.key === ' ') requestSort(col.key)
-              }}
-              aria-sort={
-                sortConfig.key === col.key
-                  ? sortConfig.direction === 'asc'
-                    ? 'ascending'
-                    : 'descending'
-                  : 'none'
-              }
-            >
-              <span>{col.label}</span>
-              <span className="sort-indicator">
-                {sortConfig.key === col.key ? (sortConfig.direction === 'asc' ? '▲' : '▼') : '⇵'}
-              </span>
-            </div>
-          ))}
-        </div>
-
-        <div className="table-body">
-          {rows.length === 0 && <div className="no-data">No states available</div>}
-          {rows.map(row => (
-            <div
-              key={row.id}
-              className="table-row"
-              role="button"
-              tabIndex={0}
-              onClick={() => onRowActivate(row)}
-              onKeyDown={e => {
-                if (e.key === 'Enter' || e.key === ' ') onRowActivate(row)
-              }}
-              aria-label={`Open details for ${row.state}`}
-            >
-              <div
-                className={`table-cell align-${columns[0].align}`}
-                data-label={columns[0].label}
-                style={{ width: columns[0].width, minWidth: columns[0].minWidth }}
-              >
-                {row.id}
-              </div>
-              <div
-                className={`table-cell state-name align-${columns[1].align}`}
-                data-label={columns[1].label}
-                style={{ width: columns[1].width, minWidth: columns[1].minWidth, overflow: 'wrap' }}
-              >
-                <div className="state-title">{row.state}</div>
-              </div>
-              <div
-                className={`table-cell align-${columns[2].align}`}
-                data-label={columns[2].label}
-                style={{ width: columns[2].width, minWidth: columns[2].minWidth }}
-              >
-                {row.mpCount}
-              </div>
-              <div
-                className={`table-cell align-${columns[3].align}`}
-                data-label={columns[3].label}
-                style={{ width: columns[3].width, minWidth: columns[3].minWidth }}
-              >
-                {row.totalAllocated !== null ? formatINRCompact(row.totalAllocated) : '—'}
-              </div>
-              <div
-                className={`table-cell align-${columns[4].align}`}
-                data-label={columns[4].label}
-                style={{ width: columns[4].width, minWidth: columns[4].minWidth }}
-              >
-                {row.totalExpenditure !== null ? formatINRCompact(row.totalExpenditure) : '—'}
-              </div>
-              <div
-                className="table-cell utilization-cell"
-                data-label={columns[5].label}
-                style={{
-                  width: columns[5].width,
-                  textAlign: columns[5].align,
-                  minWidth: columns[5].minWidth,
-                }}
-              >
-                {(() => {
-                  const utilClass =
-                    row.utilizationPercentage >= 80
-                      ? 'utilization-high'
-                      : row.utilizationPercentage >= 50
-                        ? 'utilization-medium'
-                        : 'utilization-low'
-                  return (
-                    <>
-                      <div className={`utilization-label ${utilClass}`}>
-                        {row.utilizationPercentage.toFixed(1)}%
-                      </div>
-                      <div className="utilization-bar">
-                        <div
-                          className={`utilization-fill utilization-${getUtilizationClass(row.utilizationPercentage)}`}
-                          style={{ width: `${row.utilizationPercentage}%` }}
-                        />
-                      </div>
-                    </>
-                  )
-                })()}
-              </div>
-              <div
-                className={`table-cell align-${columns[6].align}`}
-                data-label={columns[6].label}
-                style={{ width: columns[6].width, minWidth: columns[6].minWidth }}
-              >
-                {row.totalWorksCompleted}
-              </div>
-              <div
-                className={`table-cell align-${columns[7].align}`}
-                data-label={columns[7].label}
-                style={{ width: columns[7].width, minWidth: columns[7].minWidth }}
-              >
-                {row.recommendedWorksCount}
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
+    <div role="region" aria-label="States table" tabIndex={0} className="rounded-xl">
+      <DataTable
+        caption="States and union territories"
+        className="[&_table]:min-w-[820px]"
+        columns={columns}
+        rows={rows}
+        rowKey={row => row.state}
+        empty="No states available"
+        sort={{ key: sortConfig.key, order: sortConfig.direction }}
+        onSortChange={next => {
+          if (!next) return
+          // Same as before: name and # columns start A→Z / 1→n, numbers start high→low.
+          requestSort(next.key as SortKey)
+        }}
+        // Whole row is clickable with the mouse; the name link is the keyboard
+        // and screen reader target.
+        onRowClick={row => navigate(`/mplads/states/${slugFor(row.state)}`)}
+      />
     </div>
   )
 }

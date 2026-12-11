@@ -1,14 +1,4 @@
 import { useState, useMemo, useEffect, useRef, memo } from 'react'
-import {
-  FiSearch,
-  FiFilter,
-  FiDownload,
-  FiInfo,
-  FiTrendingUp,
-  FiTrendingDown,
-  FiMinus,
-  FiUsers,
-} from 'react-icons/fi'
 import { useMPSummary, useOverview } from '../../../hooks/useApi'
 import MPCard from '../components/MPs/MPCard'
 import InfoTooltip from '../components/Common/InfoTooltip'
@@ -16,10 +6,22 @@ import SkeletonLoader from '../components/Common/SkeletonLoader'
 import ErrorDisplay from '../components/Common/ErrorDisplay'
 import ResultsFeedback from '../components/Common/ResultsFeedback'
 import { showInfoToast } from '../../../utils/errorHandling'
-import { Button } from '@/components/ui/button'
-import './MPList.css'
+import { LoadMore } from '@/components/common/data'
+import { SearchField } from '@/components/ui/search-field'
+import { NativeSelect } from '@/components/ui/native-select'
+import { FilterBar, FilterField, FilterBarActions } from '@/components/common/FilterBar'
+import { PageHeader, StatGroup } from '@/components/common/page'
+import { ViewToggle, type ViewMode } from '@/components/common/ViewToggle'
+import {
+  getUtilizationLevel,
+  UTILIZATION_LEVEL_LABELS,
+  UTILIZATION_LEVEL_RANGES,
+} from '../../../utils/utilization'
+import { FilterChip, ListHeading, PerformanceGroups, periodHint } from './listPageParts'
 import { formatINRCompact } from '../../../utils/formatters'
 import { sanitizeInput } from '../../../utils/inputSanitization'
+import Seo from '../../common/Seo'
+import { breadcrumbList } from '../../../utils/seoContent.js'
 import { useFilters } from '../../../contexts/FilterContext'
 import { getPeriodLabel } from '../../../utils/lsTerm'
 
@@ -28,7 +30,7 @@ const MPList = () => {
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('')
   const [sortBy, setSortBy] = useState('utilizationPercentage')
   const [sortOrder, setSortOrder] = useState('desc')
-  const [viewMode, setViewMode] = useState('grid')
+  const [viewMode, setViewMode] = useState<ViewMode>('grid')
   const [filterRange, setFilterRange] = useState('all')
   // Use global house/lsTerm from FilterContext instead of local override
   const [page, setPage] = useState(1)
@@ -79,8 +81,8 @@ const MPList = () => {
   // Detect grid column count and align page size (limit) to a multiple of columns
   useEffect(() => {
     if (!gridRef.current) return
-    const MIN_CARD_WIDTH = 350 // matches CSS minmax(350px, 1fr)
-    const GRID_GAP = 24 // matches CSS gap
+    const MIN_CARD_WIDTH = 300 // matches the grid's minmax(300px, 1fr)
+    const GRID_GAP = 12 // matches the grid's gap-3
 
     const computeColumns = () => {
       if (!gridRef.current) return 4 // Default fallback
@@ -117,8 +119,8 @@ const MPList = () => {
   useEffect(() => {
     if (viewMode !== 'grid') return
     if (!gridRef.current) return
-    const MIN_CARD_WIDTH = 350
-    const GRID_GAP = 24
+    const MIN_CARD_WIDTH = 300
+    const GRID_GAP = 12
     const width = gridRef.current.clientWidth || 0
     const col = Math.max(1, Math.floor((width + GRID_GAP) / (MIN_CARD_WIDTH + GRID_GAP)))
     if (col !== columns) {
@@ -167,25 +169,43 @@ const MPList = () => {
 
   // Calculate filtered MPs and available houses (memoized)
   const { filteredMPs, houses } = useMemo(() => {
-    const source = allMPs.length > 0 ? allMPs : mps
+    const pagedSource = allMPs.length > 0 ? allMPs : mps
+    const fullSource: any[] = Array.isArray(allMPsData?.data) ? allMPsData.data : []
+    const source = pagedSource.length > 0 ? pagedSource : fullSource
     if (source.length === 0) return { filteredMPs: [], houses: [] }
 
-    // Apply performance filter based on utilization percentage
+    // A performance group can sit anywhere in the sort order, so filter the full
+    // list (already loaded for the counts) rather than only the pages shown so far,
+    // applying the same search and sort client-side.
     let filtered = source
-    if (filterRange !== 'all') {
-      filtered = filtered.filter(mp => {
-        const utilization = mp.utilizationPercentage || 0
-        switch (filterRange) {
-          case 'high':
-            return utilization >= 70
-          case 'medium':
-            return utilization >= 40 && utilization < 70
-          case 'low':
-            return utilization < 40
-          default:
-            return true
-        }
-      })
+    if (filterRange !== 'all' && fullSource.length > 0) {
+      const q = debouncedSearchQuery.trim().toLowerCase()
+      const valueOf = (mp, key) =>
+        key === 'allocatedAmount' ? (mp.allocatedAmount ?? mp.totalAllocated) : mp[key]
+      filtered = fullSource
+        .filter(mp => getUtilizationLevel(mp.utilizationPercentage) === filterRange)
+        .filter(
+          mp =>
+            !q ||
+            [mp.mpName, mp.name, mp.constituency, mp.state].some(v =>
+              String(v || '')
+                .toLowerCase()
+                .includes(q)
+            )
+        )
+        .sort((a, b) => {
+          const av = valueOf(a, effectiveSortBy)
+          const bv = valueOf(b, effectiveSortBy)
+          const cmp =
+            typeof av === 'string' || typeof bv === 'string'
+              ? String(av || '').localeCompare(String(bv || ''))
+              : (Number(av) || 0) - (Number(bv) || 0)
+          return sortOrder === 'asc' ? cmp : -cmp
+        })
+    } else if (filterRange !== 'all') {
+      filtered = filtered.filter(
+        mp => getUtilizationLevel(mp.utilizationPercentage) === filterRange
+      )
     }
 
     // Get unique houses for filters
@@ -201,7 +221,7 @@ const MPList = () => {
       filteredMPs: filtered,
       houses: uniqueHouses,
     }
-  }, [allMPs, mps, filterRange])
+  }, [allMPs, mps, allMPsData, filterRange, debouncedSearchQuery, effectiveSortBy, sortOrder])
 
   // National statistics should depend on stable overview data to avoid re-renders on search
   const nationalStats = useMemo(() => {
@@ -220,8 +240,10 @@ const MPList = () => {
         }
       }
     }
-    // Fallback only if overview not available
-    const source = allMPs.length > 0 ? allMPs : mps
+    // Otherwise total the full MP list (loaded for the counts), never just the
+    // pages shown so far, so the numbers don't change with screen size.
+    const fullList: any[] = Array.isArray(allMPsData?.data) ? allMPsData.data : []
+    const source = fullList.length > 0 ? fullList : allMPs.length > 0 ? allMPs : mps
     if (!source || source.length === 0) return null
     return {
       totalMPs: totalMPs,
@@ -231,8 +253,16 @@ const MPList = () => {
       ),
       totalRecommendedAmount: source.reduce((sum, mp) => sum + (mp.totalRecommendedAmount || 0), 0),
       totalExpenditure: source.reduce((sum, mp) => sum + (mp.totalExpenditure || 0), 0),
-      avgUtilization:
-        source.reduce((sum, mp) => sum + (mp.utilizationPercentage || 0), 0) / source.length || 0,
+      // Weighted by money (total recommended / total allocated), the same figure
+      // the dashboard shows, not an average of per-MP percentages.
+      avgUtilization: (() => {
+        const allocated = source.reduce(
+          (sum, mp) => sum + (mp.allocatedAmount || mp.totalAllocated || 0),
+          0
+        )
+        const recommended = source.reduce((sum, mp) => sum + (mp.totalRecommendedAmount || 0), 0)
+        return allocated > 0 ? Math.min((recommended / allocated) * 100, 100) : 0
+      })(),
       totalCompleted: source.reduce((sum, mp) => sum + (mp.completedWorksCount || 0), 0),
       utilizationDefinition: source.some(
         mp => mp.utilizationDefinition === 'vendor_expenditure_legacy'
@@ -240,61 +270,42 @@ const MPList = () => {
         ? 'vendor_expenditure_legacy'
         : 'recommended_amount',
     }
-  }, [overviewData, allMPs, mps, totalMPs])
+  }, [overviewData, allMPsData, allMPs, mps, totalMPs])
 
   // Memoized static UI blocks
   const NationalStatsDisplay = useMemo(() => {
-    return function NationalStatsDisplay({ stats }) {
+    return function NationalStatsDisplay({ stats, period }) {
       if (!stats) return null
+      const legacy = stats.utilizationDefinition === 'vendor_expenditure_legacy'
       return (
-        <div className="national-stats">
-          <div className="stat-box">
-            <div className="stat-label-row">
-              <span className="stat-label">Total MPs</span>
-              <InfoTooltip
-                content="Includes current and recent MPs with active MPLADS projects. Count may exceed current parliamentary seats due to ongoing multi-year projects from previous terms."
-                position="bottom"
-                size="small"
-              />
-            </div>
-            <span className="stat-value">{formatNumber(stats.totalMPs)}</span>
-            <span className="stat-period">{periodLabel}</span>
-          </div>
-          <div className="stat-box">
-            <span className="stat-label">Total Allocated</span>
-            <span className="stat-value">{formatINRCompact(stats.totalAllocated)}</span>
-            <span className="stat-period">{periodLabel}</span>
-          </div>
-          <div className="stat-box">
-            <span className="stat-label">
-              {stats.utilizationDefinition === 'vendor_expenditure_legacy'
-                ? 'Recorded Expenditure'
-                : 'Amount Recommended'}
-            </span>
-            <span className="stat-value">
-              {formatINRCompact(
-                stats.utilizationDefinition === 'vendor_expenditure_legacy'
-                  ? stats.totalExpenditure
-                  : stats.totalRecommendedAmount
-              )}
-            </span>
-            <span className="stat-period">{periodLabel}</span>
-          </div>
-          <div className="stat-box">
-            <span className="stat-label">
-              {stats.utilizationDefinition === 'vendor_expenditure_legacy'
-                ? 'Expenditure Rate'
-                : 'Avg. Utilization'}
-            </span>
-            <span className="stat-value">{stats.avgUtilization.toFixed(1)}%</span>
-            <span className="stat-period">{periodLabel}</span>
-          </div>
-          <div className="stat-box">
-            <span className="stat-label">Works Completed</span>
-            <span className="stat-value">{formatNumber(stats.totalCompleted)}</span>
-            <span className="stat-period">{periodLabel}</span>
-          </div>
-        </div>
+        <StatGroup
+          className="mt-4 sm:grid-cols-3 lg:grid-cols-5"
+          items={[
+            {
+              label: 'Total MPs',
+              labelAddon: (
+                <InfoTooltip
+                  content="Includes current and recent MPs with active MPLADS projects. Count may exceed current parliamentary seats due to ongoing multi-year projects from previous terms."
+                  position="bottom"
+                  size="small"
+                />
+              ),
+              value: formatNumber(stats.totalMPs),
+            },
+            { label: 'Total Allocated', value: formatINRCompact(stats.totalAllocated) },
+            {
+              label: legacy ? 'Recorded Expenditure' : 'Amount Recommended',
+              value: formatINRCompact(
+                legacy ? stats.totalExpenditure : stats.totalRecommendedAmount
+              ),
+            },
+            {
+              label: legacy ? 'Expenditure Rate' : 'Fund utilization',
+              value: `${stats.avgUtilization.toFixed(1)}%`,
+            },
+            { label: 'Works Completed', value: formatNumber(stats.totalCompleted) },
+          ].map((item, i) => ({ ...item, hint: periodHint(period, i) }))}
+        />
       )
     }
   }, [])
@@ -302,50 +313,13 @@ const MPList = () => {
   const MemoNationalStatsDisplay = useMemo(() => memo(NationalStatsDisplay), [NationalStatsDisplay])
 
   const PerformanceInsights = useMemo(() => {
-    return function PerformanceInsights({ data }) {
+    return function PerformanceInsights({ data, active, onSelect }) {
       const items = Array.isArray(data) ? data : []
-      const high = items.filter(mp => (mp.utilizationPercentage || 0) >= 70).length
-      const medium = items.filter(mp => {
-        const util = mp.utilizationPercentage || 0
-        return util >= 40 && util < 70
-      }).length
-      const low = items.filter(mp => (mp.utilizationPercentage || 0) < 40).length
-      return (
-        <div className="performance-insights">
-          <div className="insights-grid">
-            <div className="insight-card">
-              <div className="insight-icon high">
-                <FiTrendingUp />
-              </div>
-              <div className="insight-content">
-                <h3>High Performers</h3>
-                <p className="insight-count">{high}</p>
-                <p className="insight-desc">MPs with ≥70% utilization</p>
-              </div>
-            </div>
-            <div className="insight-card">
-              <div className="insight-icon medium">
-                <FiMinus />
-              </div>
-              <div className="insight-content">
-                <h3>Average Performers</h3>
-                <p className="insight-count">{medium}</p>
-                <p className="insight-desc">MPs with 40-69% utilization</p>
-              </div>
-            </div>
-            <div className="insight-card">
-              <div className="insight-icon low">
-                <FiTrendingDown />
-              </div>
-              <div className="insight-content">
-                <h3>Needs Improvement</h3>
-                <p className="insight-count">{low}</p>
-                <p className="insight-desc">MPs with &lt;40% utilization</p>
-              </div>
-            </div>
-          </div>
-        </div>
-      )
+      const counts = { high: 0, medium: 0, low: 0 }
+      items.forEach(mp => {
+        counts[getUtilizationLevel(mp.utilizationPercentage)] += 1
+      })
+      return <PerformanceGroups counts={counts} active={active} onSelect={onSelect} />
     }
   }, [])
 
@@ -357,13 +331,10 @@ const MPList = () => {
     return new Intl.NumberFormat('en-IN').format(num || 0)
   }
 
+  // The sort <select> always picks a field: names sort A→Z, numbers high→low.
   const handleSort = field => {
-    if (sortBy === field) {
-      setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc')
-    } else {
-      setSortBy(field)
-      setSortOrder('desc')
-    }
+    setSortBy(field)
+    setSortOrder(field === 'mpName' || field === 'constituency' ? 'asc' : 'desc')
     setPage(1)
   }
 
@@ -387,20 +358,33 @@ const MPList = () => {
 
   const isInitialLoading = isLoading && !data?.data && allMPs.length === 0
 
+  const seo = (
+    <Seo
+      title="All MPs: MP fund (MPLADS) spending by MP"
+      description="How much has your MP spent? See every MP's fund (MPLADS) allocation, money spent and works completed, and filter by house or utilization."
+      path="/mplads/mps"
+      jsonLd={breadcrumbList([
+        { name: 'Home', path: '/' },
+        { name: 'MPLADS', path: '/mplads' },
+        { name: 'Browse MPs', path: '/mplads/mps' },
+      ])}
+    />
+  )
+
   if (isInitialLoading) {
     return (
-      <div className="mp-list">
-        <div className="mp-list-header">
-          <SkeletonLoader type="text" width="200px" height="2rem" />
-          <SkeletonLoader type="text" width="150px" height="1rem" />
+      <div className="w-full">
+        {seo}
+        <div className="mb-5 space-y-2">
+          <SkeletonLoader type="text" width="320px" height="2rem" />
+          <SkeletonLoader type="text" width="260px" height="1rem" />
         </div>
 
-        <div className="mp-controls">
-          <SkeletonLoader type="text" width="300px" height="40px" />
-          <SkeletonLoader type="text" width="150px" height="40px" />
+        <div className="mb-5">
+          <SkeletonLoader type="text" width="100%" height="40px" />
         </div>
 
-        <div className="mp-grid">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(300px,1fr))]">
           {[1, 2, 3, 4, 5, 6, 7, 8].map(i => (
             <SkeletonLoader key={i} type="card" />
           ))}
@@ -411,7 +395,7 @@ const MPList = () => {
 
   if (error) {
     return (
-      <div className="mp-list">
+      <div className="w-full">
         <ErrorDisplay error={error} onRetry={refetch} title="Unable to load MP data" />
       </div>
     )
@@ -420,180 +404,115 @@ const MPList = () => {
   const hasContextFilters = Boolean(searchQuery) || filterRange !== 'all' || uiHouse !== 'all'
 
   return (
-    <div className="mps-page">
-      <div className="mps-header">
-        <div className="header-content">
-          <div className="title-row">
-            <h1>Member of Parliament Fund Utilization</h1>
-            <InfoTooltip
-              content="This dashboard shows comprehensive MPLADS fund utilization data for all MPs. Data includes current and recent MPs with active projects across multiple parliamentary sessions."
-              position="bottom"
-              size="medium"
-            />
-          </div>
-          <p>Browse and analyze individual MP performance across constituencies</p>
-        </div>
+    <div className="w-full min-w-0">
+      {seo}
+      <PageHeader
+        title="Member of Parliament Fund Utilization"
+        titleAddon={
+          <InfoTooltip
+            content="This dashboard shows comprehensive MPLADS fund utilization data for all MPs. Data includes current and recent MPs with active projects across multiple parliamentary sessions."
+            position="bottom"
+            size="medium"
+          />
+        }
+        description="Browse and analyze individual MP performance across constituencies"
+      >
+        {nationalStats && <MemoNationalStatsDisplay stats={nationalStats} period={periodLabel} />}
+      </PageHeader>
 
-        {nationalStats && <MemoNationalStatsDisplay stats={nationalStats} />}
-      </div>
+      {/* Performance groups: each card filters the list to that group */}
+      <MemoPerformanceInsights
+        data={allMPsData?.data || []}
+        active={filterRange}
+        onSelect={value => handleFilterChange('range', value)}
+      />
 
-      {/* Performance Insights */}
-      <MemoPerformanceInsights data={allMPsData?.data || []} />
+      <FilterBar className="mb-5" aria-label="Filter and sort MPs">
+        <FilterField label="Search" htmlFor="mps-search" hideLabel grow>
+          <SearchField
+            id="mps-search"
+            placeholder="Search MPs, constituencies or states…"
+            value={searchQuery}
+            onValueChange={handleSearch}
+            busy={isSearching}
+          />
+        </FilterField>
 
-      <div className="mps-controls">
-        <div className="search-section">
-          <div className="search-box">
-            <FiSearch />
-            <input
-              type="text"
-              placeholder="Search MPs, constituencies, or states..."
-              value={searchQuery}
-              onChange={e => handleSearch(e.target.value)}
-            />
-            {isSearching && (
-              <span
-                className="search-status"
-                aria-live="polite"
-                style={{
-                  position: 'absolute',
-                  right: 12,
-                  top: '50%',
-                  transform: 'translateY(-50%)',
-                  fontSize: 12,
-                  color: 'var(--text-tertiary)',
-                }}
-              >
-                Searching…
-              </span>
-            )}
-          </div>
-        </div>
+        <FilterField label="Utilization" htmlFor="mps-utilization" className="sm:w-48">
+          <NativeSelect
+            id="mps-utilization"
+            value={filterRange}
+            onChange={e => handleFilterChange('range', e.target.value)}
+          >
+            <option value="all">All MPs</option>
+            {(['high', 'medium', 'low'] as const).map(level => (
+              <option key={level} value={level}>
+                {UTILIZATION_LEVEL_LABELS[level]} ({UTILIZATION_LEVEL_RANGES[level]})
+              </option>
+            ))}
+          </NativeSelect>
+        </FilterField>
 
-        <div className="control-buttons">
-          <div className="filter-controls">
-            <div className="filter-group">
-              <label>MP Utilization Level:</label>
-              <select
-                value={filterRange}
-                onChange={e => handleFilterChange('range', e.target.value)}
-                className="filter-select"
-              >
-                <option value="all">All MPs</option>
-                <option value="high">High Utilization (≥70%)</option>
-                <option value="medium">Medium Utilization (40-69%)</option>
-                <option value="low">Low Utilization (&lt;40%)</option>
-              </select>
-            </div>
+        <FilterField label="House" htmlFor="mps-house" className="sm:w-40">
+          <NativeSelect
+            id="mps-house"
+            value={uiHouse}
+            onChange={e => handleFilterChange('house', e.target.value)}
+          >
+            <option value="all">Both Houses</option>
+            {houses.map(house => (
+              <option key={house} value={house}>
+                {house}
+              </option>
+            ))}
+          </NativeSelect>
+        </FilterField>
 
-            <div className="filter-group">
-              <label>House:</label>
-              <select
-                value={uiHouse}
-                onChange={e => handleFilterChange('house', e.target.value)}
-                className="filter-select"
-              >
-                <option value="all">Both Houses</option>
-                {houses.map(house => (
-                  <option key={house} value={house}>
-                    {house}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
+        <FilterField label="Sort by" htmlFor="mps-sort" className="sm:w-48">
+          <NativeSelect id="mps-sort" value={sortBy} onChange={e => handleSort(e.target.value)}>
+            <option value="utilizationPercentage">Fund utilization</option>
+            <option value="expenditurePercentage">Expenditure rate</option>
+            <option value="completionRate">Completion rate</option>
+            <option value="completedWorksCount">Works completed</option>
+            <option value="allocatedAmount">Allocated amount</option>
+            <option value="totalExpenditure">Recorded expenditure</option>
+            <option value="mpName">MP name</option>
+            <option value="constituency">Constituency</option>
+          </NativeSelect>
+        </FilterField>
 
-          <div className="sort-controls">
-            <label>Sort by:</label>
-            <select
-              value={sortBy}
-              onChange={e => handleSort(e.target.value)}
-              className="sort-select"
-            >
-              <option value="utilizationPercentage">MP Fund Utilization</option>
-              <option value="expenditurePercentage">Expenditure Rate</option>
-              <option value="completionRate">Completion Rate</option>
-              <option value="completedWorksCount">Works Completed</option>
-              <option value="allocatedAmount">Allocated Amount</option>
-              <option value="totalExpenditure">Recorded Expenditure</option>
-              <option value="completedWorksCount">Works Completed</option>
-              <option value="mpName">MP Name</option>
-              <option value="constituency">Constituency</option>
-            </select>
-          </div>
-
-          <div className="view-controls">
-            <Button
-              variant={viewMode === 'grid' ? 'default' : 'outline'}
-              className={`view-btn ${viewMode === 'grid' ? 'active' : ''}`}
-              onClick={() => setViewMode('grid')}
-            >
-              Grid
-            </Button>
-            <Button
-              variant={viewMode === 'list' ? 'default' : 'outline'}
-              className={`view-btn ${viewMode === 'list' ? 'active' : ''}`}
-              onClick={() => setViewMode('list')}
-            >
-              List
-            </Button>
-          </div>
-
-          <div className="tooltip-wrapper">
-            <Button
-              variant="outline"
-              className="download-btn gap-2"
-              disabled
-              aria-describedby="export-disabled-tooltip"
-            >
-              <FiDownload />
-              Export
-            </Button>
-            <InfoTooltip
-              content="Export functionality coming soon. This feature will allow you to download MP data in various formats."
-              position="left"
-              size="small"
-            />
-          </div>
-        </div>
-      </div>
+        <FilterBarActions>
+          <ViewToggle value={viewMode} onChange={setViewMode} />
+        </FilterBarActions>
+      </FilterBar>
 
       {/* MPs Grid/List */}
-      <div className="mps-content">
-        <div className="content-header">
-          <h2>All MPs ({formatNumber(totalMPs)})</h2>
-          {(filterRange !== 'all' || uiHouse !== 'all' || searchQuery) && (
-            <div className="active-filters">
-              {filterRange !== 'all' && (
-                <span className="filter-tag">
-                  {filterRange === 'high'
-                    ? 'High Performers'
-                    : filterRange === 'medium'
-                      ? 'Average Performers'
-                      : 'Needs Improvement'}
-                  <Button variant="ghost" onClick={() => handleFilterChange('range', 'all')}>
-                    ×
-                  </Button>
-                </span>
-              )}
-              {uiHouse !== 'all' && (
-                <span className="filter-tag">
-                  {uiHouse}
-                  <Button variant="ghost" onClick={() => handleFilterChange('house', 'all')}>
-                    ×
-                  </Button>
-                </span>
-              )}
-              {searchQuery && (
-                <span className="filter-tag">
-                  Search: "{searchQuery}"
-                  <Button variant="ghost" onClick={() => handleSearch('')}>
-                    ×
-                  </Button>
-                </span>
-              )}
-            </div>
+      <div>
+        <ListHeading
+          title={`All MPs (${formatNumber(filterRange !== 'all' ? filteredMPs.length : totalMPs)})`}
+        >
+          {filterRange !== 'all' && (
+            <FilterChip
+              onRemove={() => handleFilterChange('range', 'all')}
+              removeLabel="Clear utilization filter"
+            >
+              {UTILIZATION_LEVEL_LABELS[filterRange]}
+            </FilterChip>
           )}
-        </div>
+          {uiHouse !== 'all' && (
+            <FilterChip
+              onRemove={() => handleFilterChange('house', 'all')}
+              removeLabel="Clear house filter"
+            >
+              {uiHouse}
+            </FilterChip>
+          )}
+          {searchQuery && (
+            <FilterChip onRemove={() => handleSearch('')} removeLabel="Clear search">
+              “{searchQuery}”
+            </FilterChip>
+          )}
+        </ListHeading>
 
         {/* Results Feedback (only when loading, empty, or contextual search/filters active) */}
         {(isFetching || filteredMPs.length === 0 || hasContextFilters) && (
@@ -624,35 +543,33 @@ const MPList = () => {
         )}
 
         {filteredMPs.length > 0 && (
-          <>
-            <div className={`mps-${viewMode}`} ref={viewMode === 'grid' ? gridRef : null}>
-              {filteredMPs.map((mp, index) => (
-                <MPCard
-                  key={mp.id || mp._id || `${mp.mpName}-${mp.constituency}-${index}`}
-                  mp={mp}
-                />
-              ))}
+          <div
+            className={
+              viewMode === 'grid'
+                ? 'grid grid-cols-1 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(300px,1fr))]'
+                : 'flex flex-col gap-2'
+            }
+            ref={viewMode === 'grid' ? gridRef : null}
+          >
+            {filteredMPs.map((mp, index) => (
+              <MPCard
+                key={mp.id || mp._id || `${mp.mpName}-${mp.constituency}-${index}`}
+                mp={mp}
+                variant={viewMode}
+              />
+            ))}
 
-              {/* Grid-aligned status and controls */}
-              <div className="grid-load-more">
-                <div className="page-info">
-                  <span>
-                    Showing {formatNumber(filteredMPs.length)} of {formatNumber(totalMPs)} MPs
-                  </span>
-                </div>
-                {hasMore && (
-                  <Button
-                    variant="outline"
-                    onClick={() => setPage(p => Math.min(totalPages, p + 1))}
-                    disabled={isLoading}
-                    className="page-btn"
-                  >
-                    {isLoading ? 'Loading…' : 'Load more'}
-                  </Button>
-                )}
-              </div>
-            </div>
-          </>
+            {/* Grid-aligned status and controls */}
+            <LoadMore
+              className="col-span-full mt-0 py-4"
+              shown={filteredMPs.length}
+              total={filterRange !== 'all' ? filteredMPs.length : totalMPs}
+              noun="MPs"
+              loading={isLoading}
+              onLoadMore={() => setPage(p => Math.min(totalPages, p + 1))}
+              canLoadMore={hasMore && filterRange === 'all'}
+            />
+          </div>
         )}
       </div>
     </div>

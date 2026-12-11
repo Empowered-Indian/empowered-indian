@@ -1,20 +1,54 @@
 import { useState, useMemo, useEffect } from 'react'
-import { FiFilter, FiSearch, FiMapPin, FiCalendar, FiCreditCard } from 'react-icons/fi'
-import {
-  useCompletedWorks,
-  useRecommendedWorks,
-  useWorkCategories,
-  useMPWorks,
-} from '../../../../hooks/useApi'
+import { MapPin, Calendar, CreditCard } from 'lucide-react'
+import { useCompletedWorks, useRecommendedWorks, useMPWorks } from '../../../../hooks/useApi'
 import { sanitizeInput } from '../../../../utils/inputSanitization'
-import RangeSlider from '../Common/Slider/RangeSlider'
 import PaymentDetailsModal from '../Common/PaymentDetailsModal'
 import { formatINRCompact } from '../../../../utils/formatters'
 import { useDebounce } from '../../../../hooks/useDebounce'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
-import './ProjectListing.css'
-// Removed unused useFilters import (no longer needed in this component)
+import { Pagination } from '@/components/common/data'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Badge } from '@/components/ui/badge'
+import { Spinner } from '@/components/common/page'
+import { cn } from '@/lib/utils'
+import { SearchField } from '@/components/ui/search-field'
+import { NativeSelect } from '@/components/ui/native-select'
+import { FilterBar, FilterField, FilterBarActions } from '@/components/common/FilterBar'
+
+// Recommended-work status pill colours.
+const STATUS_CLASSES: Record<string, string> = {
+  approved: 'bg-green-100 text-green-800',
+  completed: 'bg-green-100 text-green-800',
+  pending: 'bg-amber-100 text-amber-800',
+  'in-progress': 'bg-blue-100 text-blue-800',
+  rejected: 'bg-red-100 text-red-800',
+}
+
+// Cost buckets instead of a linear slider: almost all MPLADS works cost under
+// ₹25 lakh, so a 0–₹5 crore slider put 98% of projects in its first 5%.
+const COST_BUCKETS: Record<string, { label: string; min?: number; max?: number }> = {
+  '': { label: 'Any cost' },
+  'lt-1l': { label: 'Under ₹1 lakh', max: 100000 },
+  '1l-5l': { label: '₹1–5 lakh', min: 100000, max: 500000 },
+  '5l-25l': { label: '₹5–25 lakh', min: 500000, max: 2500000 },
+  '25l-1cr': { label: '₹25 lakh – ₹1 crore', min: 2500000, max: 10000000 },
+  'gt-1cr': { label: 'Over ₹1 crore', min: 10000000 },
+}
+
+// MPLADS data on the portal starts with the 17th Lok Sabha (2019).
+const FIRST_DATA_YEAR = 2019
+const YEAR_OPTIONS = Array.from(
+  { length: new Date().getFullYear() - FIRST_DATA_YEAR + 1 },
+  (_, i) => new Date().getFullYear() - i
+)
+
+const EMPTY_FILTERS = { search: '', year: '', cost: '', has_payments: '' }
+
+const rupees = new Intl.NumberFormat('en-IN', {
+  style: 'currency',
+  currency: 'INR',
+  maximumFractionDigits: 0,
+})
 
 type ProjectListingProps = {
   stateName?: string
@@ -39,33 +73,23 @@ const ProjectListing = ({
   constituency,
   mpId,
   mpName,
-  showFiltersDefault = false,
   className = '',
 }: ProjectListingProps) => {
   // Note: Using only local filters in this component; global filters are not required here
   const [projectType, setProjectType] = useState('completed')
   const [currentPage, setCurrentPage] = useState(1)
   const [limit] = useState(20)
-  const [localFilters, setLocalFilters] = useState({
-    search: '',
-    year: '',
-    cost_range: [0, 50000000], // 0 to 5 Crores in rupees
-    has_payments: '',
-  })
-  const [showFilters, setShowFilters] = useState(showFiltersDefault)
+  const [localFilters, setLocalFilters] = useState(EMPTY_FILTERS)
   const [selectedPaymentWork, setSelectedPaymentWork] = useState<SelectedPaymentWork>(null)
   const debouncedSearch = useDebounce(localFilters.search, 300)
 
   // Reset filters when constituency changes to prevent persistent filter state
   useEffect(() => {
-    setLocalFilters({
-      search: '',
-      year: '',
-      cost_range: [0, 50000000],
-      has_payments: '',
-    })
+    setLocalFilters(EMPTY_FILTERS)
     setCurrentPage(1)
   }, [constituency, stateName, mpId])
+
+  const costBucket = COST_BUCKETS[localFilters.cost] || COST_BUCKETS['']
 
   // Fetch data with proper server-side pagination
   const worksParams = {
@@ -78,8 +102,8 @@ const ProjectListing = ({
     // Remove sort parameter to use default backend sorting
     search: debouncedSearch,
     year: localFilters.year,
-    min_cost: localFilters.cost_range[0] > 0 ? localFilters.cost_range[0] : undefined,
-    max_cost: localFilters.cost_range[1] < 50000000 ? localFilters.cost_range[1] : undefined,
+    min_cost: costBucket.min,
+    max_cost: costBucket.max,
     has_payments: localFilters.has_payments !== '' ? localFilters.has_payments : undefined,
     // LS term is managed by hooks via FilterContext
   }
@@ -111,9 +135,6 @@ const ProjectListing = ({
     isFetching: recommendedFetching,
     error: recommendedError,
   } = useRecommendedWorks(!mpId && projectType === 'recommended' ? worksParams : undefined)
-
-  // Removed unused categoriesData
-  useWorkCategories()
 
   // Remove this - backend now handles deduplication
   // const {
@@ -213,34 +234,6 @@ const ProjectListing = ({
   //   return categoriesData.data[categoryType]?.categories || [];
   // }, [categoriesData, projectType]);
 
-  // Build available years dynamically from fetched projects (only years that exist in data)
-  const availableYears = useMemo(() => {
-    if (!projects || projects.length === 0) return []
-
-    const yearsSet = new Set<number>()
-
-    projects.forEach(project => {
-      const dateVal =
-        project.completedDate ||
-        project.recommendationDate ||
-        project.date ||
-        project.completion_date ||
-        project.recommended_date
-      if (!dateVal) return
-      const year = new Date(dateVal).getFullYear()
-      if (!isNaN(year)) yearsSet.add(year)
-    })
-
-    // Return years sorted descending
-    return Array.from(yearsSet).sort((a, b) => b - a)
-  }, [projects])
-
-  const formatCurrency = amount => {
-    return new Intl.NumberFormat('en-IN', {
-      maximumFractionDigits: 0,
-    }).format(amount || 0)
-  }
-
   const formatDate = dateString => {
     if (!dateString) return 'N/A'
     return new Date(dateString).toLocaleDateString('en-IN', {
@@ -256,13 +249,18 @@ const ProjectListing = ({
   }
 
   const clearFilters = () => {
-    setLocalFilters({
-      search: '',
-      year: '',
-      cost_range: [0, 50000000],
-      has_payments: '',
-    })
+    setLocalFilters(EMPTY_FILTERS)
     setCurrentPage(1)
+  }
+
+  const hasActiveFilters = Object.values(localFilters).some(v => v !== '')
+
+  const selectProjectType = type => {
+    if (type === projectType) return
+    setProjectType(type)
+    setCurrentPage(1)
+    // Every completed work has payments, so the payment filter only applies to recommended.
+    if (type === 'completed') setLocalFilters(prev => ({ ...prev, has_payments: '' }))
   }
 
   const handlePageChange = page => {
@@ -273,201 +271,164 @@ const ProjectListing = ({
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
-  if (showInitialLoading) {
-    return (
-      <div className="project-listing-loading">
-        <div className="loading-spinner"></div>
-        <p>Loading projects...</p>
-      </div>
-    )
-  }
-
-  if (error) {
-    return (
-      <div className="project-listing-error">
-        <p>Error loading projects: {error.message}</p>
-      </div>
-    )
-  }
+  const totalPages = serverPagination.totalPages || serverPagination.pages || 1
+  const totalCount = serverPagination.totalCount || serverPagination.total || 0
 
   return (
-    <div className={`project-listing ${className}`}>
+    <div className={cn('min-w-0 rounded-xl border bg-card p-4 sm:p-5', className)}>
       {/* Header with tabs and summary */}
-      <div className="project-listing-header">
-        <div className="project-tabs">
-          <Button
-            type="button"
-            variant="ghost"
-            className={`tab-btn ${projectType === 'completed' ? 'active' : ''}`}
-            onClick={() => {
-              setProjectType('completed')
-              setCurrentPage(1)
-              // Clear payment filter when switching to completed works since all completed works have payments
-              setLocalFilters(prev => ({ ...prev, has_payments: '' }))
-            }}
-          >
-            Completed Works
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            className={`tab-btn ${projectType === 'recommended' ? 'active' : ''}`}
-            onClick={() => {
-              setProjectType('recommended')
-              setCurrentPage(1)
-            }}
-          >
-            Recommended Works
-          </Button>
-        </div>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
+        <Tabs value={projectType} onValueChange={selectProjectType} className="w-full sm:w-auto">
+          <TabsList aria-label="Project type" className="w-full sm:w-auto">
+            <TabsTrigger value="completed" className="flex-1 sm:flex-none">
+              Completed works
+            </TabsTrigger>
+            <TabsTrigger value="recommended" className="flex-1 sm:flex-none">
+              Recommended works
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
 
-        <div className="project-summary">
-          <div className="summary-stat">
-            <span className="stat-value">{calculatedStats.totalWorks}</span>
-            <span className="stat-label">Total Projects</span>
-          </div>
-          <div className="summary-stat">
-            <span className="stat-value">
-              {formatINRCompact(calculatedStats.totalCost, { includeRupeeSymbol: true })}
-            </span>
-            <span className="stat-label">
-              {projectType === 'completed' ? 'Total Cost' : 'Estimated Cost'}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* Filters */}
-      <div className="project-filters">
-        <div className="filters-header">
-          <Button
-            type="button"
-            variant="outline"
-            className="filters-toggle gap-2"
-            onClick={() => setShowFilters(!showFilters)}
-          >
-            <FiFilter />
-            Filters
-          </Button>
-
-          <div className="search-box">
-            <FiSearch />
-            <input
-              type="text"
-              placeholder="Search projects..."
-              value={localFilters.search}
-              onChange={e => handleFilterChange('search', sanitizeInput(e.target.value))}
-            />
-          </div>
-        </div>
-
-        {(showFilters || !mpId) && (
-          <div className="filters-panel">
-            <div className="filter-group">
-              <label>Year</label>
-              <select
-                value={localFilters.year}
-                onChange={e => handleFilterChange('year', e.target.value)}
-                disabled={availableYears.length === 0}
-                title={availableYears.length === 0 ? 'No years available' : undefined}
-              >
-                <option value="">All Years</option>
-                {availableYears.map(year => (
-                  <option key={year} value={year}>
-                    {year}
-                  </option>
-                ))}
-              </select>
+        {!showInitialLoading && !error && (
+          <dl className="flex w-full justify-between gap-6 sm:w-auto sm:justify-start">
+            <div className="flex flex-col sm:items-end">
+              <dt className="text-xs text-muted-foreground">Projects</dt>
+              <dd className="num text-lg font-semibold text-foreground">
+                {(calculatedStats.totalWorks || 0).toLocaleString('en-IN')}
+              </dd>
             </div>
-
-            <div className="filter-group cost-range-group">
-              <RangeSlider
-                min={0}
-                max={50000000}
-                step={10000}
-                value={localFilters.cost_range}
-                onChange={newRange => handleFilterChange('cost_range', newRange)}
-                formatValue={value => {
-                  if (value === 0) return '₹0'
-                  if (value >= 100000) {
-                    return `₹${(value / 100000).toFixed(0)}L`
-                  }
-                  return `₹${(value / 1000).toFixed(0)}K`
-                }}
-                label="Project Cost Range"
-                debounceMs={500}
-                className="project-cost-slider"
-              />
+            <div className="flex flex-col sm:items-end">
+              <dt className="text-xs text-muted-foreground">
+                {projectType === 'completed' ? 'Total cost' : 'Estimated cost'}
+              </dt>
+              <dd className="num text-lg font-semibold text-foreground">
+                {formatINRCompact(calculatedStats.totalCost)}
+              </dd>
             </div>
-
-            {projectType === 'recommended' && (
-              <div className="filter-group">
-                <label>Payment Status</label>
-                <select
-                  value={localFilters.has_payments}
-                  onChange={e => handleFilterChange('has_payments', e.target.value)}
-                >
-                  <option value="">All Projects</option>
-                  <option value="true">With Payments</option>
-                  <option value="false">Without Payments</option>
-                </select>
-              </div>
-            )}
-
-            <Button
-              type="button"
-              variant="ghost"
-              className="clear-filters-btn"
-              onClick={clearFilters}
-            >
-              Clear All
-            </Button>
-          </div>
+          </dl>
         )}
       </div>
 
-      {showInlineSpinner && (
-        <div className="project-listing-inline-loading" role="status" aria-live="polite">
-          <div className="loading-spinner" aria-hidden="true"></div>
-          <span>Updating results…</span>
-        </div>
-      )}
+      {/* Filters stay visible while loading or on error, so a filter can always be cleared */}
+      <FilterBar className="mb-4 border-b pb-4" aria-label="Filter projects">
+        <FilterField label="Search" htmlFor="pl-search" hideLabel grow>
+          <SearchField
+            id="pl-search"
+            placeholder="Search projects…"
+            value={localFilters.search}
+            onValueChange={value => handleFilterChange('search', sanitizeInput(value))}
+            busy={showInlineSpinner && !!localFilters.search}
+          />
+        </FilterField>
+
+        <FilterField label="Year" htmlFor="pl-year" className="sm:w-36">
+          <NativeSelect
+            id="pl-year"
+            value={localFilters.year}
+            onChange={e => handleFilterChange('year', e.target.value)}
+          >
+            <option value="">All years</option>
+            {YEAR_OPTIONS.map(year => (
+              <option key={year} value={year}>
+                {year}
+              </option>
+            ))}
+          </NativeSelect>
+        </FilterField>
+
+        <FilterField label="Project cost" htmlFor="pl-cost" className="sm:w-52">
+          <NativeSelect
+            id="pl-cost"
+            value={localFilters.cost}
+            onChange={e => handleFilterChange('cost', e.target.value)}
+          >
+            {Object.entries(COST_BUCKETS).map(([key, bucket]) => (
+              <option key={key} value={key}>
+                {bucket.label}
+              </option>
+            ))}
+          </NativeSelect>
+        </FilterField>
+
+        {projectType === 'recommended' && (
+          <FilterField label="Payments" htmlFor="pl-payments" className="sm:w-44">
+            <NativeSelect
+              id="pl-payments"
+              value={localFilters.has_payments}
+              onChange={e => handleFilterChange('has_payments', e.target.value)}
+            >
+              <option value="">All projects</option>
+              <option value="true">With payments</option>
+              <option value="false">Without payments</option>
+            </NativeSelect>
+          </FilterField>
+        )}
+
+        {hasActiveFilters && (
+          <FilterBarActions>
+            <Button type="button" variant="ghost" onClick={clearFilters}>
+              Clear filters
+            </Button>
+          </FilterBarActions>
+        )}
+      </FilterBar>
 
       {/* Projects List */}
-      <div className="projects-container">
-        {paginatedProjects.length === 0 ? (
-          <div className="no-projects">
+      <div
+        className={cn('mb-4 transition-opacity', showInlineSpinner && 'opacity-60')}
+        aria-busy={isFetching}
+      >
+        {showInitialLoading ? (
+          <div
+            className="flex flex-col items-center gap-3 px-4 py-10 text-center text-sm text-muted-foreground"
+            role="status"
+          >
+            <Spinner className="h-6 w-6" />
+            <p>Loading projects…</p>
+          </div>
+        ) : error ? (
+          <div
+            className="flex flex-col items-center gap-3 px-4 py-10 text-center text-sm text-destructive"
+            role="alert"
+          >
+            <p>
+              Couldn’t load projects. {hasActiveFilters ? 'Try clearing the filters, or ' : ''}try
+              again in a moment.
+            </p>
+          </div>
+        ) : paginatedProjects.length === 0 ? (
+          <div className="px-4 py-10 text-center text-sm text-muted-foreground">
             <p>No {projectType} projects found for the selected filters.</p>
           </div>
         ) : (
-          <div className="projects-grid">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(300px,1fr))]">
             {paginatedProjects.map((project, index) => (
-              <Card key={project._id || project.workId || String(index)} className="project-card">
-                <CardHeader className="project-header">
-                  <CardTitle className="project-title">
+              <article
+                key={project._id || project.workId || String(index)}
+                className="flex min-w-0 flex-col gap-3 rounded-lg border bg-card p-4 transition-colors hover:border-primary/50"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1.5">
+                  <h3 className="min-w-[12rem] flex-1 break-words font-sans text-[0.9375rem] font-semibold leading-snug text-foreground">
                     {project.workDescription || project.work_description || project.description}
-                  </CardTitle>
-                  <span className="project-category">
+                  </h3>
+                  <Badge variant="primary" className="max-w-full truncate">
                     {project.workCategory || project.category || 'Normal/Others'}
-                  </span>
-                </CardHeader>
+                  </Badge>
+                </div>
 
-                <CardContent className="project-details">
-                  <div className="detail-item">
-                    <span className="rupee-icon">₹</span>
-                    <span>
-                      {formatCurrency(
-                        project.finalAmount ||
-                          project.recommendedAmount ||
-                          project.cost ||
-                          project.estimated_cost ||
-                          0
-                      )}
-                    </span>
+                <div className="flex flex-col gap-1.5">
+                  <div className="num text-base font-semibold text-foreground">
+                    {rupees.format(
+                      project.finalAmount ||
+                        project.recommendedAmount ||
+                        project.cost ||
+                        project.estimated_cost ||
+                        0
+                    )}
                   </div>
 
-                  <div className="detail-item">
-                    <FiMapPin />
+                  <div className="flex items-center gap-2 text-[0.8125rem] text-muted-foreground">
+                    <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span>
                       {project.ida ||
                         project.location ||
@@ -476,8 +437,8 @@ const ProjectListing = ({
                     </span>
                   </div>
 
-                  <div className="detail-item">
-                    <FiCalendar />
+                  <div className="flex items-center gap-2 text-[0.8125rem] text-muted-foreground">
+                    <Calendar className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span>
                       {formatDate(
                         project.completedDate ||
@@ -488,19 +449,23 @@ const ProjectListing = ({
                       )}
                     </span>
                   </div>
-                </CardContent>
+                </div>
 
-                <CardFooter className="project-footer">
-                  <div className="mp-info">
-                    <strong>{mpName || project.mp_details?.name || project.mpName}</strong>
-                    <span>{project.mp_details?.constituency || project.constituency}</span>
+                <div className="mt-auto flex items-center justify-between gap-3 border-t pt-3">
+                  <div className="flex min-w-0 flex-col">
+                    <strong className="text-[0.8125rem] font-semibold text-foreground">
+                      {mpName || project.mp_details?.name || project.mpName}
+                    </strong>
+                    <span className="text-xs text-muted-foreground">
+                      {project.mp_details?.constituency || project.constituency}
+                    </span>
                   </div>
 
-                  <div className="project-actions">
+                  <div className="flex flex-wrap items-center gap-2">
                     {projectType === 'completed' && (project.workId || project.work_id) && (
                       <Button
                         variant="outline"
-                        className="payment-details-btn gap-2"
+                        className="h-8 px-3 text-[0.8125rem]"
                         onClick={() =>
                           setSelectedPaymentWork({
                             workId: project.workId || project.work_id,
@@ -512,17 +477,17 @@ const ProjectListing = ({
                         }
                         title="View payment installments"
                       >
-                        <FiCreditCard />
+                        <CreditCard aria-hidden="true" />
                         Payments
                       </Button>
                     )}
 
                     {projectType === 'recommended' && (
-                      <div className="recommended-actions">
+                      <div className="flex flex-wrap items-center gap-2">
                         {project.hasPayments && (
                           <Button
                             variant="outline"
-                            className="payment-details-btn with-payments gap-2"
+                            className="h-8 px-3 text-[0.8125rem]"
                             onClick={() =>
                               setSelectedPaymentWork({
                                 workId: project.workId,
@@ -533,15 +498,19 @@ const ProjectListing = ({
                                 paymentCount: project.paymentCount,
                               })
                             }
-                            title={`₹${formatINRCompact(project.totalPaid)} paid (${project.paymentCount} payments)`}
+                            title={`${formatINRCompact(project.totalPaid)} paid (${project.paymentCount} payments)`}
                           >
-                            <FiCreditCard />₹{formatINRCompact(project.totalPaid)} Paid
+                            <CreditCard aria-hidden="true" />
+                            {formatINRCompact(project.totalPaid)} paid
                           </Button>
                         )}
 
                         {project.status && (
                           <span
-                            className={`status-badge status-${project.status?.toLowerCase().replace(/\s+/g, '-')}`}
+                            className={cn(
+                              'whitespace-nowrap rounded-full bg-muted px-2 py-0.5 text-xs font-medium capitalize text-foreground',
+                              STATUS_CLASSES[project.status.toLowerCase().replace(/\s+/g, '-')]
+                            )}
                           >
                             {project.status}
                           </span>
@@ -549,73 +518,23 @@ const ProjectListing = ({
                       </div>
                     )}
                   </div>
-                </CardFooter>
-              </Card>
+                </div>
+              </article>
             ))}
           </div>
         )}
       </div>
 
       {/* Pagination */}
-      {(serverPagination.totalPages || serverPagination.pages || 1) > 1 && (
-        <div className="project-pagination">
-          <div className="pagination-info">
-            Showing {(currentPage - 1) * limit + 1} to{' '}
-            {Math.min(
-              currentPage * limit,
-              serverPagination.totalCount || serverPagination.total || 0
-            )}{' '}
-            of {serverPagination.totalCount || serverPagination.total || 0} projects
-          </div>
-
-          <div className="pagination-controls">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={currentPage <= 1}
-              onClick={() => handlePageChange(1)}
-              title="First page"
-            >
-              ««
-            </Button>
-
-            <Button
-              type="button"
-              variant="outline"
-              disabled={currentPage <= 1}
-              onClick={() => handlePageChange(currentPage - 1)}
-              title="Previous page"
-            >
-              ‹
-            </Button>
-
-            <span className="page-info">
-              Page {currentPage} of {serverPagination.totalPages || serverPagination.pages || 1}
-            </span>
-
-            <Button
-              type="button"
-              variant="outline"
-              disabled={currentPage >= (serverPagination.totalPages || serverPagination.pages || 1)}
-              onClick={() => handlePageChange(currentPage + 1)}
-              title="Next page"
-            >
-              ›
-            </Button>
-
-            <Button
-              type="button"
-              variant="outline"
-              disabled={currentPage >= (serverPagination.totalPages || serverPagination.pages || 1)}
-              onClick={() =>
-                handlePageChange(serverPagination.totalPages || serverPagination.pages || 1)
-              }
-              title="Last page"
-            >
-              »»
-            </Button>
-          </div>
-        </div>
+      {!showInitialLoading && !error && (
+        <Pagination
+          page={currentPage}
+          totalPages={totalPages}
+          onPageChange={handlePageChange}
+          showEnds
+          className="border-t pt-4"
+          summary={`Showing ${(currentPage - 1) * limit + 1}–${Math.min(currentPage * limit, totalCount)} of ${totalCount.toLocaleString('en-IN')} projects`}
+        />
       )}
 
       {/* Payment Details Modal */}

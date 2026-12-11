@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Outlet } from 'react-router-dom'
 import Navigation from './NavigationSimple'
-import './Layout.css'
 import SiteFooter from '../../../common/SiteFooter'
 import { API_BASE_URL } from '../../../../utils/constants/api'
 
@@ -23,10 +22,10 @@ const Layout = () => {
         const data = await response.json()
         if (!isMounted) return
         if (data && data.success && data.data) {
-          setSyncInfo({
-            lastUpdated: data.data.lastUpdated || syncInfo.lastUpdated,
+          setSyncInfo(prev => ({
+            lastUpdated: data.data.lastUpdated || prev.lastUpdated,
             nextUpdate: data.data.nextUpdate || '',
-          })
+          }))
         }
       } catch {
         // Silent fallback to existing state
@@ -39,18 +38,17 @@ const Layout = () => {
       isMounted = false
       clearInterval(interval)
     }
-  }, [syncInfo.lastUpdated])
+  }, [])
 
   return (
-    <div className="mplads-layout">
+    <div className="flex min-h-screen flex-col bg-[#f7fafc]">
       <Navigation />
-      <main className="mplads-main">
-        <div className="mplads-container">
+      <main className="flex-1 py-6 md:py-8">
+        <div className="w-full px-4 lg:px-8">
           <Outlet />
         </div>
       </main>
       <SiteFooter
-        className="mplads-footer"
         extraInfo={`Data sourced from official MPLADS portal • Last updated: ${syncInfo.lastUpdated}${syncInfo.nextUpdate ? ` • Next update: ${syncInfo.nextUpdate}` : ''}`}
       />
     </div>

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { FiAlertTriangle, FiMessageSquare, FiSend, FiCheck, FiX } from 'react-icons/fi'
+import { Check, MessageSquare, Send, TriangleAlert } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { sanitizeInput, sanitizeEmail } from '../../../utils/inputSanitization'
 import { API_BASE_URL } from '../../../utils/constants/api'
@@ -14,10 +14,33 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Label } from '@/components/ui/label'
-import './Report.css'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import Seo from '@/components/common/Seo'
+
+type ReportTab = 'feedback' | 'data-issue'
+
+const TABS: { id: ReportTab; label: string; icon: typeof MessageSquare }[] = [
+  { id: 'feedback', label: 'General feedback', icon: MessageSquare },
+  { id: 'data-issue', label: 'Report data issue', icon: TriangleAlert },
+]
+
+// Layout helpers shared by both forms.
+const formClass = 'mb-8 rounded-xl border bg-card p-6 md:p-8'
+const rowClass = 'mb-4 grid grid-cols-1 gap-4 md:mb-5 md:grid-cols-2 md:gap-5'
+const groupClass =
+  'mb-5 [&>label]:mb-1.5 [&>label]:flex [&>label]:items-center [&>label]:justify-between [&>label]:text-sm [&>label]:font-medium [&>label]:text-gray-700'
+const charCountClass = 'text-xs font-normal text-muted-foreground'
+
+const Spinner = () => (
+  <span
+    aria-hidden="true"
+    className="h-4 w-4 animate-spin rounded-full border-2 border-transparent border-t-current"
+  />
+)
 
 const Report = () => {
-  const [activeTab, setActiveTab] = useState('feedback')
+  const [activeTab, setActiveTab] = useState<ReportTab>('feedback')
+
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   // Feedback form state
@@ -135,52 +158,48 @@ const Report = () => {
   }
 
   return (
-    <div className="report-page">
-      <div className="report-header">
-        <h1>Report an Issue</h1>
-        <p>Help us improve by reporting data issues or providing feedback</p>
+    <div className="w-full p-4 md:p-6">
+      <div className="mb-8 text-center">
+        <Seo
+          title="Report an issue or send feedback"
+          description="Spotted wrong MPLADS data or a problem with the site? Tell us and we will look into it."
+          path="/mplads/report"
+        />
+        <h1 className="mb-2 text-2xl sm:text-3xl">Report an Issue</h1>
+        <p className="text-base text-muted-foreground">
+          Help us improve by reporting data issues or providing feedback
+        </p>
       </div>
 
-      <div className="flex gap-2">
-        <Button
-          variant={activeTab === 'feedback' ? 'default' : 'ghost'}
-          className={`gap-2 rounded-b-none border-b-2 -mb-px ${
-            activeTab === 'feedback'
-              ? 'border-blue-500 bg-blue-500 text-white hover:bg-blue-600'
-              : 'border-transparent hover:bg-gray-100'
-          }`}
-          onClick={() => setActiveTab('feedback')}
-        >
-          <FiMessageSquare />
-          General Feedback
-        </Button>
-        <Button
-          variant={activeTab === 'data-issue' ? 'default' : 'ghost'}
-          className={`gap-2 rounded-b-none border-b-2 -mb-px ${
-            activeTab === 'data-issue'
-              ? 'border-blue-500 bg-blue-500 text-white hover:bg-blue-600'
-              : 'border-transparent hover:bg-gray-100'
-          }`}
-          onClick={() => setActiveTab('data-issue')}
-        >
-          <FiAlertTriangle />
-          Report Data Issue
-        </Button>
-      </div>
+      <Tabs value={activeTab} onValueChange={value => setActiveTab(value as ReportTab)}>
+        <TabsList aria-label="Report type" className="mb-4 max-[420px]:flex max-[420px]:w-full">
+          {TABS.map(tab => {
+            const Icon = tab.icon
+            return (
+              <TabsTrigger
+                key={tab.id}
+                value={tab.id}
+                className="max-[420px]:flex-1 max-[420px]:px-2 max-[420px]:text-[13px]"
+              >
+                <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />
+                {tab.label}
+              </TabsTrigger>
+            )
+          })}
+        </TabsList>
 
-      <div className="report-content">
-        {activeTab === 'feedback' && (
-          <form className="feedback-form" onSubmit={handleFeedbackSubmit}>
-            <div className="form-section">
-              <h3>Submit Feedback</h3>
+        <TabsContent value="feedback" asChild className="mt-0">
+          <form className={formClass} onSubmit={handleFeedbackSubmit}>
+            <div className="mb-8">
+              <h2 className="font-sans mb-2 text-xl font-semibold">Submit Feedback</h2>
               <p>
                 Share your experience, suggestions, or report bugs to help us improve the MPLADS
                 dashboard.
               </p>
             </div>
 
-            <div className="form-row">
-              <div className="form-group">
+            <div className={rowClass}>
+              <div className={groupClass}>
                 <Label htmlFor="feedback-type">Feedback Type *</Label>
                 <Select
                   value={feedbackForm.type}
@@ -199,7 +218,7 @@ const Report = () => {
                 </Select>
               </div>
 
-              <div className="form-group">
+              <div className={groupClass}>
                 <Label htmlFor="feedback-category">Category *</Label>
                 <Select
                   value={feedbackForm.category}
@@ -219,7 +238,7 @@ const Report = () => {
               </div>
             </div>
 
-            <div className="form-group">
+            <div className={groupClass}>
               <Label htmlFor="feedback-title">Title *</Label>
               <Input
                 type="text"
@@ -233,12 +252,10 @@ const Report = () => {
               />
             </div>
 
-            <div className="form-group">
-              <Label htmlFor="feedback-description" className="flex justify-between items-center">
+            <div className={groupClass}>
+              <Label htmlFor="feedback-description">
                 <span>Description *</span>
-                <span className="char-count text-xs font-normal">
-                  {feedbackForm.description.length}/1000
-                </span>
+                <span className={charCountClass}>{feedbackForm.description.length}/1000</span>
               </Label>
               <Textarea
                 id="feedback-description"
@@ -256,8 +273,8 @@ const Report = () => {
               />
             </div>
 
-            <div className="form-row">
-              <div className="form-group">
+            <div className={rowClass}>
+              <div className={groupClass}>
                 <Label htmlFor="feedback-priority">Priority</Label>
                 <Select
                   value={feedbackForm.priority}
@@ -274,7 +291,7 @@ const Report = () => {
                 </Select>
               </div>
 
-              <div className="form-group">
+              <div className={groupClass}>
                 <Label htmlFor="feedback-email">Contact Email (Optional)</Label>
                 <Input
                   type="email"
@@ -291,38 +308,33 @@ const Report = () => {
               </div>
             </div>
 
-            <Button
-              type="submit"
-              variant="default"
-              className="gap-2 bg-blue-500 hover:bg-blue-600 text-white"
-              disabled={isSubmitting}
-            >
+            <Button type="submit" className="gap-2" disabled={isSubmitting}>
               {isSubmitting ? (
                 <>
-                  <div className="loading-spinner"></div>
+                  <Spinner />
                   Submitting...
                 </>
               ) : (
                 <>
-                  <FiSend />
+                  <Send className="h-4 w-4" aria-hidden="true" />
                   Submit Feedback
                 </>
               )}
             </Button>
           </form>
-        )}
+        </TabsContent>
 
-        {activeTab === 'data-issue' && (
-          <form className="data-issue-form" onSubmit={handleDataIssueSubmit}>
-            <div className="form-section">
-              <h3>Report Data Issue</h3>
+        <TabsContent value="data-issue" asChild className="mt-0">
+          <form className={formClass} onSubmit={handleDataIssueSubmit}>
+            <div className="mb-8">
+              <h2 className="font-sans mb-2 text-xl font-semibold">Report Data Issue</h2>
               <p>
                 Found incorrect, missing, or outdated information? Help us maintain accurate data by
                 reporting issues.
               </p>
             </div>
 
-            <div className="form-group">
+            <div className={groupClass}>
               <Label htmlFor="issue-type">Issue Type *</Label>
               <Select
                 value={dataIssueForm.issueType}
@@ -340,12 +352,10 @@ const Report = () => {
               </Select>
             </div>
 
-            <div className="form-group">
-              <Label htmlFor="issue-description" className="flex justify-between items-center">
+            <div className={groupClass}>
+              <Label htmlFor="issue-description">
                 <span>Issue Description *</span>
-                <span className="char-count text-xs font-normal">
-                  {dataIssueForm.description.length}/1000
-                </span>
+                <span className={charCountClass}>{dataIssueForm.description.length}/1000</span>
               </Label>
               <Textarea
                 id="issue-description"
@@ -363,8 +373,8 @@ const Report = () => {
               />
             </div>
 
-            <div className="form-row">
-              <div className="form-group">
+            <div className={rowClass}>
+              <div className={groupClass}>
                 <Label htmlFor="issue-location">Location (State/Constituency)</Label>
                 <Input
                   type="text"
@@ -377,7 +387,7 @@ const Report = () => {
                 />
               </div>
 
-              <div className="form-group">
+              <div className={groupClass}>
                 <Label htmlFor="issue-mp">MP Name</Label>
                 <Input
                   type="text"
@@ -391,7 +401,7 @@ const Report = () => {
               </div>
             </div>
 
-            <div className="form-group">
+            <div className={groupClass}>
               <Label htmlFor="issue-work-id">Work/Project ID (if applicable)</Label>
               <Input
                 type="text"
@@ -404,8 +414,8 @@ const Report = () => {
               />
             </div>
 
-            <div className="form-row">
-              <div className="form-group">
+            <div className={rowClass}>
+              <div className={groupClass}>
                 <Label htmlFor="expected-value">Expected/Correct Value</Label>
                 <Input
                   type="text"
@@ -421,7 +431,7 @@ const Report = () => {
                 />
               </div>
 
-              <div className="form-group">
+              <div className={groupClass}>
                 <Label htmlFor="actual-value">Current/Incorrect Value</Label>
                 <Input
                   type="text"
@@ -438,7 +448,7 @@ const Report = () => {
               </div>
             </div>
 
-            <div className="form-group">
+            <div className={groupClass}>
               <Label htmlFor="issue-email">Contact Email (Optional)</Label>
               <Input
                 type="email"
@@ -454,59 +464,63 @@ const Report = () => {
               />
             </div>
 
-            <Button
-              type="submit"
-              variant="default"
-              className="gap-2 bg-blue-500 hover:bg-blue-600 text-white"
-              disabled={isSubmitting}
-            >
+            <Button type="submit" className="gap-2" disabled={isSubmitting}>
               {isSubmitting ? (
                 <>
-                  <div className="loading-spinner"></div>
+                  <Spinner />
                   Reporting...
                 </>
               ) : (
                 <>
-                  <FiAlertTriangle />
+                  <TriangleAlert className="h-4 w-4" aria-hidden="true" />
                   Report Issue
                 </>
               )}
             </Button>
           </form>
-        )}
-      </div>
+        </TabsContent>
+      </Tabs>
 
-      <div className="report-info">
-        <div className="info-section">
-          <h4>What happens after you submit?</h4>
-          <div className="info-steps">
-            <div className="info-step">
-              <FiCheck className="step-icon" />
-              <div>
-                <strong>Immediate Acknowledgment</strong>
-                <p>Your feedback is received and logged in our system</p>
+      <div className="rounded-xl bg-muted/50 p-6 md:p-8">
+        <div className="mb-8">
+          <h2 className="font-sans mb-4 text-lg font-semibold">What happens after you submit?</h2>
+          <div className="flex flex-col gap-5 md:gap-4">
+            {[
+              {
+                Icon: Check,
+                title: 'Immediate Acknowledgment',
+                text: 'Your feedback is received and logged in our system',
+              },
+              {
+                Icon: MessageSquare,
+                title: 'Review Process',
+                text: 'Our team reviews your submission within 2-3 business days',
+              },
+              {
+                Icon: Send,
+                title: 'Follow-up',
+                text: "If you provided an email, we'll update you on the resolution",
+              },
+            ].map(({ Icon, title, text }) => (
+              <div key={title} className="flex items-start gap-3">
+                <Icon
+                  className="mt-0.5 h-5 w-5 shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <div>
+                  <strong className="mb-1 block text-base font-semibold text-foreground">
+                    {title}
+                  </strong>
+                  <p className="text-sm leading-normal text-muted-foreground">{text}</p>
+                </div>
               </div>
-            </div>
-            <div className="info-step">
-              <FiMessageSquare className="step-icon" />
-              <div>
-                <strong>Review Process</strong>
-                <p>Our team reviews your submission within 2-3 business days</p>
-              </div>
-            </div>
-            <div className="info-step">
-              <FiSend className="step-icon" />
-              <div>
-                <strong>Follow-up</strong>
-                <p>If you provided an email, we'll update you on the resolution</p>
-              </div>
-            </div>
+            ))}
           </div>
         </div>
 
-        <div className="info-section">
-          <h4>Tips for effective reporting</h4>
-          <ul className="info-tips">
+        <div>
+          <h2 className="font-sans mb-4 text-lg font-semibold">Tips for effective reporting</h2>
+          <ul className="list-disc space-y-2 pl-5 text-sm leading-normal text-muted-foreground">
             <li>Be specific about the issue or feedback</li>
             <li>Include relevant details like MP names, constituencies, or project IDs</li>
             <li>For data issues, mention both what you expected and what you found</li>

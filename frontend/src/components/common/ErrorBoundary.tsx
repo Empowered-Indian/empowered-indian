@@ -1,7 +1,6 @@
 import React from 'react'
-import { FiAlertTriangle, FiRefreshCw, FiHome, FiInfo } from 'react-icons/fi'
+import { TriangleAlert, RefreshCw, House } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import './ErrorBoundary.css'
 
 interface ErrorBoundaryProps {
   children?: React.ReactNode
@@ -110,50 +109,60 @@ class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundarySta
       }
 
       return (
-        <div className="error-boundary-container">
-          <div className="error-boundary-content">
-            <div className="error-boundary-header">
-              <FiAlertTriangle className="error-icon" />
-              <h1>Something went wrong</h1>
-              <p className="error-message">
-                We encountered an unexpected error. Don't worry, your data is safe.
-              </p>
-            </div>
+        <div className="flex min-h-[60vh] items-center justify-center bg-muted/40 p-4 sm:p-8">
+          <div
+            role="alert"
+            className="w-full max-w-[600px] rounded-xl border bg-card p-5 text-center shadow-sm sm:p-6"
+          >
+            <TriangleAlert className="mx-auto mb-3 h-6 w-6 text-destructive" aria-hidden="true" />
+            <h1 className="mb-2 text-2xl">Something went wrong</h1>
+            <p className="text-[0.9375rem] leading-relaxed text-muted-foreground">
+              We encountered an unexpected error. Don&apos;t worry, your data is safe.
+            </p>
 
-            <div className="error-boundary-details">
-              <div className="error-suggestion">
-                <FiInfo className="suggestion-icon" />
-                <div>
-                  <h3>What you can do:</h3>
-                  <ul>
-                    <li>Try refreshing the page</li>
-                    <li>Go back to the home page</li>
-                    <li>Check your internet connection</li>
-                    <li>Contact support if the issue persists</li>
-                  </ul>
-                </div>
-              </div>
+            <div className="mt-5 border-t pt-4 text-left">
+              <h3 className="font-sans mb-2 text-sm font-semibold">What you can do:</h3>
+              <ul className="m-0 list-disc space-y-1 pl-5 text-sm text-foreground marker:text-muted-foreground">
+                <li>Try refreshing the page</li>
+                <li>Go back to the home page</li>
+                <li>Check your internet connection</li>
+                <li>Contact support if the issue persists</li>
+              </ul>
 
               {import.meta.env.DEV && this.state.error && (
-                <details className="error-technical-details">
-                  <summary>Technical Details (Development Only)</summary>
-                  <div className="error-technical-content">
-                    <div className="error-section">
-                      <h4>Error Message:</h4>
-                      <pre className="error-text">{this.state.error.toString()}</pre>
+                <details className="mt-4 rounded-md border text-sm">
+                  <summary className="cursor-pointer px-3 py-2 font-medium">
+                    Technical Details (Development Only)
+                  </summary>
+                  <div className="space-y-3 border-t p-3">
+                    <div>
+                      <h4 className="font-sans mb-1 text-xs font-semibold text-muted-foreground">
+                        Error Message:
+                      </h4>
+                      <pre className="whitespace-pre-wrap break-words rounded-md bg-muted p-2 text-xs">
+                        {this.state.error.toString()}
+                      </pre>
                     </div>
 
                     {this.state.error.stack && (
-                      <div className="error-section">
-                        <h4>Stack Trace:</h4>
-                        <pre className="error-stack">{this.state.error.stack}</pre>
+                      <div>
+                        <h4 className="font-sans mb-1 text-xs font-semibold text-muted-foreground">
+                          Stack Trace:
+                        </h4>
+                        <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-2 text-xs">
+                          {this.state.error.stack}
+                        </pre>
                       </div>
                     )}
 
                     {this.state.errorInfo?.componentStack && (
-                      <div className="error-section">
-                        <h4>Component Stack:</h4>
-                        <pre className="error-stack">{this.state.errorInfo.componentStack}</pre>
+                      <div>
+                        <h4 className="font-sans mb-1 text-xs font-semibold text-muted-foreground">
+                          Component Stack:
+                        </h4>
+                        <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-2 text-xs">
+                          {this.state.errorInfo.componentStack}
+                        </pre>
                       </div>
                     )}
                   </div>
@@ -161,30 +170,27 @@ class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundarySta
               )}
             </div>
 
-            <div className="error-actions">
+            <div className="mt-5 flex flex-col justify-center gap-3 sm:flex-row sm:flex-wrap">
               <Button
                 variant="default"
                 onClick={this.handleReset}
-                className="error-action-primary gap-2 bg-blue-600 text-white hover:bg-blue-700"
                 title="Refresh the page and try again"
               >
-                <FiRefreshCw />
+                <RefreshCw aria-hidden="true" />
                 Try Again
               </Button>
               <Button
                 variant="outline"
                 onClick={this.handleGoHome}
-                className="error-action-secondary gap-2 border-gray-300 text-gray-700 hover:bg-gray-100"
                 title="Go back to the home page"
               >
-                <FiHome />
+                <House aria-hidden="true" />
                 Go Home
               </Button>
               {!import.meta.env.DEV && (
                 <Button
-                  variant="outline"
+                  variant="ghost"
                   onClick={this.handleReportError}
-                  className="error-action-utility"
                   title="Help us fix this issue by reporting it"
                 >
                   Report Issue

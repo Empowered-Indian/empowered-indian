@@ -1,8 +1,28 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useLocation, useParams, Link } from 'react-router-dom'
-import { FiCheckCircle, FiHome, FiMail, FiLoader } from 'react-icons/fi'
+import { CircleCheck, CircleX, House, Mail } from 'lucide-react'
 import { API_BASE_URL, API_ENDPOINTS } from '../utils/constants/api'
-import './UnsubscribeSuccess.css'
+import Seo from './common/Seo'
+import SiteHeader from './common/SiteHeader'
+import { Spinner } from '@/components/common/page'
+import { Button } from '@/components/ui/button'
+
+const TITLE =
+  'mb-4 font-display text-2xl font-semibold leading-tight text-foreground sm:text-[1.75rem]'
+const TEXT = 'mb-3 text-[0.9375rem] leading-relaxed text-muted-foreground'
+
+// Page frame: site top bar and a centred card.
+const Frame = ({ children }: { children: ReactNode }) => (
+  <div className="flex min-h-screen flex-col bg-background">
+    <Seo title="Unsubscribe" noindex />
+    <SiteHeader />
+    <main className="flex flex-1 items-center justify-center p-4 sm:p-8">
+      <div className="w-full max-w-[500px] rounded-xl border bg-card px-5 py-8 text-center sm:p-12">
+        {children}
+      </div>
+    </main>
+  </div>
+)
 
 const UnsubscribeSuccess = () => {
   const location = useLocation()
@@ -49,81 +69,88 @@ const UnsubscribeSuccess = () => {
 
   if (loading) {
     return (
-      <div className="unsubscribe-success">
-        <div className="unsubscribe-container">
-          <div className="loading-icon">
-            <FiLoader />
-          </div>
-          <h1>Processing Unsubscribe...</h1>
-          <p>Please wait while we process your request.</p>
+      <Frame>
+        <div role="status">
+          <Spinner className="mx-auto mb-4 h-6 w-6" />
+          <h1 className={TITLE}>Processing Unsubscribe...</h1>
+          <p className={TEXT}>Please wait while we process your request.</p>
         </div>
-      </div>
+      </Frame>
     )
   }
 
   if (error) {
     return (
-      <div className="unsubscribe-success">
-        <div className="unsubscribe-container">
-          <div className="error-icon">❌</div>
-          <h1>Unsubscribe Failed</h1>
-          <p className="error-message">{error}</p>
-          <div className="action-buttons">
-            <Link to="/" className="btn btn-primary">
-              <FiHome />
-              Back to Homepage
-            </Link>
-          </div>
-        </div>
-      </div>
+      <Frame>
+        <CircleX className="mx-auto mb-4 h-6 w-6 text-destructive" aria-hidden="true" />
+        <h1 className={TITLE}>Unsubscribe Failed</h1>
+        <p role="alert" className="mb-8 text-[0.9375rem] font-medium text-destructive">
+          {error}
+        </p>
+        <Button asChild>
+          <Link to="/" className="no-underline">
+            <House aria-hidden="true" />
+            Back to Homepage
+          </Link>
+        </Button>
+      </Frame>
     )
   }
 
   return (
-    <div className="unsubscribe-success">
-      <div className="unsubscribe-container">
-        <div className="success-icon">
-          <FiCheckCircle />
-        </div>
+    <Frame>
+      <CircleCheck className="mx-auto mb-4 h-6 w-6 text-green-600" aria-hidden="true" />
 
-        <h1>Successfully Unsubscribed</h1>
+      <h1 className={TITLE}>Successfully Unsubscribed</h1>
 
-        {email && (
-          <p className="email-confirmation">
-            <FiMail />
+      {email && (
+        <p className="mb-6 flex items-center justify-center gap-2 rounded-md border bg-slate-50 px-4 py-3 text-sm font-medium text-foreground">
+          <Mail className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <span className="min-w-0 [overflow-wrap:anywhere]">
             {email} has been removed from our mailing list
-          </p>
-        )}
+          </span>
+        </p>
+      )}
 
-        <div className="success-content">
-          <p>You have been successfully unsubscribed from Empowered Indian updates.</p>
-          <p>You will no longer receive newsletters or notifications from us.</p>
-          <p>
-            We're sorry to see you go! If you change your mind, you can always subscribe again on
-            our website.
-          </p>
-        </div>
+      <div className="mb-8">
+        <p className={TEXT}>
+          You have been successfully unsubscribed from Empowered Indian updates.
+        </p>
+        <p className={TEXT}>You will no longer receive newsletters or notifications from us.</p>
+        <p className={TEXT}>
+          We're sorry to see you go! If you change your mind, you can always subscribe again on our
+          website.
+        </p>
+      </div>
 
-        <div className="action-buttons">
-          <Link to="/" className="btn btn-primary">
-            <FiHome />
+      <div className="mb-8 flex flex-col justify-center gap-3 sm:flex-row sm:flex-wrap">
+        <Button asChild>
+          <Link to="/" className="no-underline">
+            <House aria-hidden="true" />
             Back to Homepage
           </Link>
-          <Link to="/mplads" className="btn btn-secondary">
+        </Button>
+        <Button asChild variant="outline">
+          <Link to="/mplads" className="text-foreground no-underline">
             Explore MPLADS Data
           </Link>
-        </div>
-
-        <div className="feedback-section">
-          <p className="feedback-text">
-            Have feedback about why you unsubscribed?
-            <a href="https://twitter.com/roshanasingh6" target="_blank" rel="noopener noreferrer">
-              Let us know on Twitter
-            </a>
-          </p>
-        </div>
+        </Button>
       </div>
-    </div>
+
+      <div className="border-t pt-6">
+        <p className="m-0 text-[0.8125rem] text-muted-foreground">
+          Have feedback about why you unsubscribed?{' '}
+          <a
+            href="https://twitter.com/roshanasingh6"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-medium text-primary no-underline hover:underline"
+          >
+            Let us know on Twitter
+          </a>
+        </p>
+      </div>
+    </Frame>
   )
 }
 

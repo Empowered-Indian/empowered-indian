@@ -6,8 +6,10 @@ import { AuthProvider } from './contexts/AuthContext'
 import ErrorBoundary from './components/common/ErrorBoundary'
 import ProtectedRoute from './components/common/ProtectedRoute'
 import RouteAnalytics from './components/common/RouteAnalytics'
+import ScrollToTop from './components/common/ScrollToTop'
 import Layout from './components/MPLADS/components/Layout/Layout'
-import './App.css'
+import { Spinner } from './components/common/page'
+import { Skeleton } from './components/ui/skeleton'
 
 const Home = lazy(() => import('./components/Home'))
 const PrivacyPolicy = lazy(() => import('./components/PrivacyPolicy'))
@@ -29,20 +31,40 @@ const EmailVerification = lazy(() => import('./components/EmailVerification'))
 const UnsubscribeSuccess = lazy(() => import('./components/UnsubscribeSuccess'))
 const NotFound = lazy(() => import('./components/NotFound'))
 
-const RouteFallback = ({ className = '' }: { className?: string }) => (
-  <div className={`route-fallback ${className}`.trim()} aria-busy="true" aria-live="polite">
-    <div className="route-fallback__bar" />
-    <div className="route-fallback__block route-fallback__block--wide" />
-    <div className="route-fallback__grid">
-      <div />
-      <div />
-      <div />
+// While a page's code loads: a centred spinner for the site pages, and a
+// dashboard-shaped skeleton inside the MPLADS layout.
+const RouteFallback = () => (
+  <div
+    className="flex min-h-[55vh] items-center justify-center"
+    role="status"
+    aria-busy="true"
+    aria-live="polite"
+  >
+    <Spinner className="h-6 w-6" />
+    <span className="sr-only">Loading…</span>
+  </div>
+)
+
+const MpladsRouteFallback = () => (
+  <div
+    className="mx-auto min-h-[75vh] w-full max-w-[1120px] px-4 py-8"
+    aria-busy="true"
+    aria-live="polite"
+  >
+    <Skeleton className="mb-4 h-8 w-[min(280px,65vw)] rounded-lg" />
+    <Skeleton className="mb-6 h-24 w-full rounded-lg" />
+    <div className="grid gap-4 md:grid-cols-3">
+      <Skeleton className="min-h-32 rounded-lg" />
+      <Skeleton className="min-h-32 rounded-lg" />
+      <Skeleton className="min-h-32 rounded-lg" />
     </div>
   </div>
 )
 
-const withRouteFallback = (element: ReactNode, className?: string) => (
-  <Suspense fallback={<RouteFallback className={className} />}>{element}</Suspense>
+const withRouteFallback = (element: ReactNode, variant?: 'mplads') => (
+  <Suspense fallback={variant === 'mplads' ? <MpladsRouteFallback /> : <RouteFallback />}>
+    {element}
+  </Suspense>
 )
 
 function App() {
@@ -50,8 +72,9 @@ function App() {
     <ErrorBoundary>
       <AuthProvider>
         <Router>
-          <div className="app">
+          <div className="min-h-screen w-full bg-background text-foreground">
             <RouteAnalytics />
+            <ScrollToTop />
             <Toaster
               position="top-right"
               toastOptions={{
@@ -88,50 +111,26 @@ function App() {
                   </FilterProvider>
                 }
               >
-                <Route index element={withRouteFallback(<Dashboard />, 'route-fallback--mplads')} />
-                <Route
-                  path="dashboard"
-                  element={withRouteFallback(<Dashboard />, 'route-fallback--mplads')}
-                />
-                <Route
-                  path="track-area"
-                  element={withRouteFallback(<TrackArea />, 'route-fallback--mplads')}
-                />
-                <Route
-                  path="compare"
-                  element={withRouteFallback(<Compare />, 'route-fallback--mplads')}
-                />
-                <Route
-                  path="report"
-                  element={withRouteFallback(<Report />, 'route-fallback--mplads')}
-                />
-                <Route
-                  path="search"
-                  element={withRouteFallback(<SearchResults />, 'route-fallback--mplads')}
-                />
-                <Route
-                  path="states"
-                  element={withRouteFallback(<StateList />, 'route-fallback--mplads')}
-                />
+                <Route index element={withRouteFallback(<Dashboard />, 'mplads')} />
+                <Route path="dashboard" element={withRouteFallback(<Dashboard />, 'mplads')} />
+                <Route path="track-area" element={withRouteFallback(<TrackArea />, 'mplads')} />
+                <Route path="compare" element={withRouteFallback(<Compare />, 'mplads')} />
+                <Route path="report" element={withRouteFallback(<Report />, 'mplads')} />
+                <Route path="search" element={withRouteFallback(<SearchResults />, 'mplads')} />
+                <Route path="states" element={withRouteFallback(<StateList />, 'mplads')} />
                 <Route
                   path="states/:stateId"
-                  element={withRouteFallback(<StateDetail />, 'route-fallback--mplads')}
+                  element={withRouteFallback(<StateDetail />, 'mplads')}
                 />
-                <Route
-                  path="mps"
-                  element={withRouteFallback(<MPList />, 'route-fallback--mplads')}
-                />
-                <Route
-                  path="mps/:mpId"
-                  element={withRouteFallback(<MPDetail />, 'route-fallback--mplads')}
-                />
+                <Route path="mps" element={withRouteFallback(<MPList />, 'mplads')} />
+                <Route path="mps/:mpId" element={withRouteFallback(<MPDetail />, 'mplads')} />
                 <Route
                   path="admin"
                   element={withRouteFallback(
                     <ProtectedRoute requireAdmin={true}>
                       <Admin />
                     </ProtectedRoute>,
-                    'route-fallback--mplads'
+                    'mplads'
                   )}
                 />
               </Route>

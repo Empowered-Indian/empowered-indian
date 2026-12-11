@@ -1,8 +1,7 @@
-import { FiAlertCircle, FiRefreshCw, FiHome } from 'react-icons/fi'
+import { CircleAlert, RefreshCw, House } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
-import './ErrorDisplay.css'
 
 type ErrorDisplayProps = {
   error?: any
@@ -61,42 +60,35 @@ const ErrorDisplay = ({
   }
 
   return (
-    <div className="error-display">
-      <div className="error-icon">
-        <FiAlertCircle />
-      </div>
-      <h2 className="error-title">{title}</h2>
-      <p className="error-message">{getErrorMessage()}</p>
-      <div className="error-suggestions">
-        <h3>What you can try:</h3>
-        <ul>
+    <div
+      role="alert"
+      className="mx-auto flex w-full max-w-md flex-col items-center gap-2 rounded-xl border bg-card p-4 text-center sm:p-6"
+    >
+      <CircleAlert className="h-6 w-6 text-destructive" aria-hidden="true" />
+      <h2 className="font-sans text-lg font-semibold">{title}</h2>
+      <p className="text-sm text-muted-foreground">{getErrorMessage()}</p>
+      <div className="mt-2 w-full border-t pt-3 text-left">
+        <h3 className="font-sans mb-1.5 text-xs font-medium text-muted-foreground">
+          What you can try:
+        </h3>
+        <ul className="m-0 list-disc space-y-1 pl-5 text-sm text-foreground marker:text-muted-foreground">
           {getErrorSuggestions().map((suggestion, index) => (
             <li key={index}>{suggestion}</li>
           ))}
         </ul>
       </div>
 
-      <div className="error-action">
+      <div className="mt-3 flex flex-wrap justify-center gap-3">
         {onRetry && (
-          <Button
-            onClick={onRetry}
-            aria-label="Retry loading data"
-            variant="default"
-            className="gap-2 bg-blue-600 text-white hover:bg-blue-700"
-          >
-            <FiRefreshCw />
+          <Button onClick={onRetry} aria-label="Retry loading data" variant="default">
+            <RefreshCw aria-hidden="true" />
             Try Again
           </Button>
         )}
 
         {showHomeButton && (
-          <Button
-            onClick={() => navigate('/mplads')}
-            aria-label="Go to homepage"
-            variant="outline"
-            className="gap-2"
-          >
-            <FiHome />
+          <Button onClick={() => navigate('/mplads')} aria-label="Go to homepage" variant="outline">
+            <House aria-hidden="true" />
             Go to Dashboard
           </Button>
         )}
@@ -104,9 +96,11 @@ const ErrorDisplay = ({
       </div>
 
       {import.meta.env.DEV && error?.stack && (
-        <details className="error-details">
-          <summary>Technical Details</summary>
-          <pre>{error.stack}</pre>
+        <details className="mt-3 w-full text-left text-xs text-muted-foreground">
+          <summary className="cursor-pointer">Technical Details</summary>
+          <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-2">
+            {error.stack}
+          </pre>
         </details>
       )}
     </div>

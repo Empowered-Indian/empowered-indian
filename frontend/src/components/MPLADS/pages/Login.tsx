@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
-import { FiUser, FiLock, FiEye, FiEyeOff, FiLogIn, FiAlertCircle } from 'react-icons/fi'
+import { CircleAlert, Eye, EyeOff, Lock, LogIn, User } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { useAuth } from '../../../hooks/useAuth'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import './Login.css'
+import { cn } from '@/lib/utils'
 
 const Login = () => {
   const navigate = useNavigate()
@@ -125,18 +125,22 @@ const Login = () => {
     }
   }
 
+  const errorClass = 'flex items-center gap-1.5 text-[0.8125rem] text-red-600'
+
   return (
-    <div className="login-page">
-      <div className="login-container">
-        <div className="login-header">
-          <h1>Admin Login</h1>
-          <p>Sign in to access the admin dashboard</p>
+    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-[#667eea] to-[#764ba2] p-2 min-[481px]:p-4">
+      <div className="w-full max-w-[420px] rounded-2xl bg-white px-6 py-8 shadow-[0_20px_40px_rgba(0,0,0,0.1)] duration-500 animate-in fade-in-0 slide-in-from-bottom-8 min-[481px]:p-10">
+        <div className="mb-8 text-center">
+          <h1 className="mb-2 text-[1.75rem] font-bold text-slate-800 min-[481px]:text-[2rem]">
+            Admin Login
+          </h1>
+          <p className="text-base text-slate-500">Sign in to access the admin dashboard</p>
         </div>
 
-        <form onSubmit={handleSubmit} className="login-form">
-          <div className="form-group">
-            <Label htmlFor="email" className="flex items-center gap-2">
-              <FiUser />
+        <form onSubmit={handleSubmit} className="flex flex-col gap-6">
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="email" className="flex items-center gap-2 font-medium text-gray-700">
+              <User className="h-4 w-4" aria-hidden="true" />
               Email Address
             </Label>
             <Input
@@ -153,19 +157,19 @@ const Login = () => {
               aria-describedby={validationErrors.email ? 'email-error' : undefined}
             />
             {validationErrors.email && (
-              <span id="email-error" className="error-message">
-                <FiAlertCircle />
+              <span id="email-error" className={errorClass}>
+                <CircleAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
                 {validationErrors.email}
               </span>
             )}
           </div>
 
-          <div className="form-group">
-            <Label htmlFor="password" className="flex items-center gap-2">
-              <FiLock />
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="password" className="flex items-center gap-2 font-medium text-gray-700">
+              <Lock className="h-4 w-4" aria-hidden="true" />
               Password
             </Label>
-            <div className="password-input">
+            <div className="relative flex items-center">
               <Input
                 type={showPassword ? 'text' : 'password'}
                 id="password"
@@ -175,53 +179,57 @@ const Login = () => {
                 placeholder="Enter your password"
                 required
                 autoComplete="current-password"
-                className={validationErrors.password ? 'border-red-500' : ''}
+                className={cn('w-full pr-11', validationErrors.password && 'border-red-500')}
                 aria-invalid={!!validationErrors.password}
                 aria-describedby={validationErrors.password ? 'password-error' : undefined}
               />
               <Button
                 type="button"
                 variant="ghost"
-                className="password-toggle"
+                size="icon"
+                className="absolute right-0 top-0 text-slate-500"
                 onClick={() => setShowPassword(!showPassword)}
                 aria-label={showPassword ? 'Hide password' : 'Show password'}
               >
-                {showPassword ? <FiEyeOff /> : <FiEye />}
+                {showPassword ? (
+                  <EyeOff className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <Eye className="h-4 w-4" aria-hidden="true" />
+                )}
               </Button>
             </div>
             {validationErrors.password && (
-              <span id="password-error" className="error-message">
-                <FiAlertCircle />
+              <span id="password-error" className={errorClass}>
+                <CircleAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
                 {validationErrors.password}
               </span>
             )}
           </div>
 
-          <Button
-            type="submit"
-            variant="default"
-            className="login-button gap-2 bg-blue-600 text-white hover:bg-blue-700"
-            disabled={isLoading}
-          >
+          <Button type="submit" className="w-full gap-2" disabled={isLoading}>
             {isLoading ? (
               <>
-                <div className="loading-spinner"></div>
+                <span
+                  aria-hidden="true"
+                  className="h-4 w-4 animate-spin rounded-full border-2 border-transparent border-t-current"
+                />
                 Signing in...
               </>
             ) : (
               <>
-                <FiLogIn />
+                <LogIn className="h-4 w-4" aria-hidden="true" />
                 Sign In
               </>
             )}
           </Button>
         </form>
 
-        <div className="login-footer">
-          <div className="security-note">
-            <p>🔒 Secure admin access only</p>
-            <p>This area is restricted to authorized administrators</p>
-          </div>
+        <div className="mt-8 rounded-lg border border-amber-200 bg-amber-50 p-4 text-center text-sm text-amber-800">
+          <p className="mb-1 flex items-center justify-center gap-1.5 font-semibold">
+            <Lock className="h-4 w-4" aria-hidden="true" />
+            Secure admin access only
+          </p>
+          <p>This area is restricted to authorized administrators</p>
         </div>
       </div>
     </div>

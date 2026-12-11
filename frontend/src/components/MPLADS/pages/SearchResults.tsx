@@ -1,218 +1,268 @@
-import { useEffect, useMemo, useState, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams, Link } from 'react-router-dom'
-import { FiFilter, FiX, FiUser, FiMapPin, FiTrendingUp } from 'react-icons/fi'
+import { Filter, RotateCcw } from 'lucide-react'
 import { useMPSummary } from '../../../hooks/useApi'
 import { buildMPSlugHuman, normalizeMPSlug } from '../../../utils/slug'
 import { useFilters } from '../../../contexts/FilterContext'
 import SearchBar from '../components/Search/SearchBar'
 import FilterPanel from '../components/Filters/FilterPanel'
+import ActiveFilters from '../components/Filters/ActiveFilters'
+import Seo from '../../common/Seo'
+import { FilterBar, FilterBarActions, FilterField } from '@/components/common/FilterBar'
 import { Button } from '@/components/ui/button'
-import './SearchResults.css'
+import { Pagination } from '@/components/common/data'
+import { formatINRCompact } from '../../../utils/formatters'
+import { getUtilizationLevel } from '../../../utils/utilization'
+import { PageHeader } from '@/components/common/page'
+import { cn } from '@/lib/utils'
+
+const LEVEL_TEXT = {
+  high: 'text-level-high-fg',
+  medium: 'text-level-medium-fg',
+  low: 'text-level-low-fg',
+}
+
+const statLabel = 'text-xs font-medium text-muted-foreground'
+const statValue = 'num whitespace-nowrap text-sm font-semibold'
+
+const cardClass =
+  'flex h-full min-w-0 flex-col gap-1 rounded-xl border bg-card px-4 py-3.5 text-card-foreground no-underline transition-[border-color,box-shadow]'
+
+const PAGE_SIZE = 20
+
+const formatConstituencyName = (constituency: string, house: string, state: string) => {
+  // Rajya Sabha members have no constituency; the data uses placeholder names
+  if (constituency === 'Sitting Rajya Sabha') return state || house
+  if (constituency === 'Nominated Rajya Sabha') return 'Nominated'
+  return [constituency, state].filter(Boolean).join(', ') || house
+}
 
 const SearchResults = () => {
   const [searchParams] = useSearchParams()
-  const [showFilters, setShowFilters] = useState(false)
-  const { filters, getApiParams, getActiveFilterCount } = useFilters()
+  const { filters, getApiParams, getActiveFilterCount, resetFilters } = useFilters()
   const [pageNo, setPageNo] = useState(1)
+  const [showFilters, setShowFilters] = useState(false)
+  const resultsRef = useRef<HTMLDivElement>(null)
 
-  // Get search query from URL
-  const urlQuery = searchParams.get('q') || ''
+  const urlQuery = (searchParams.get('q') || '').trim()
 
-  const apiParams = useMemo(() => getApiParams(), [getApiParams])
-  const filterKey = useMemo(() => JSON.stringify(apiParams), [apiParams])
-  const resultContentRef = useRef(null)
+  // The URL is the source of truth for the query; the context supplies
+  // state / house / term / sort.
+  const apiParams = useMemo(() => {
+    const params = { ...getApiParams() }
+    delete params.search
+    if (urlQuery) params.search = urlQuery
+    return params
+  }, [getApiParams, urlQuery])
+  const filterKey = JSON.stringify(apiParams)
 
   useEffect(() => {
     setPageNo(1)
-  }, [urlQuery, filterKey])
+  }, [filterKey])
 
-  // Use the MP summary API with filters
-  const { data, isLoading, error } = useMPSummary({
+  const { data, isLoading, isFetching, error, refetch } = useMPSummary({
     ...apiParams,
-    search: urlQuery || filters.searchQuery,
     page: pageNo,
-    limit: 20,
+    limit: PAGE_SIZE,
   })
 
-  const results = Array.isArray(data?.data?.mps) ? data.data.mps : data?.data || []
-  const pagination = data?.data?.pagination || data?.pagination || {}
-  const totalPages = pagination.totalPages || pagination.pages || 1
-  const currentPage = pagination.currentPage || pagination.page || pageNo
-  const canGoPrev = (pagination.hasPrev ?? currentPage > 1) && currentPage > 1
-  const canGoNext = (pagination.hasNext ?? currentPage < totalPages) && currentPage < totalPages
+  const results: any[] = Array.isArray(data?.data?.mps)
+    ? data.data.mps
+    : Array.isArray(data?.data)
+      ? data.data
+      : []
+  const pagination = data?.pagination || data?.data?.pagination || {}
+  const totalCount: number = pagination.totalCount ?? pagination.total ?? results.length
+  const totalPages: number = pagination.totalPages || pagination.pages || 1
+  const currentPage: number = pagination.currentPage || pagination.page || pageNo
   const activeFilterCount = getActiveFilterCount()
 
-  const formatCurrency = amount => {
-    return new Intl.NumberFormat('en-IN', {
-      style: 'currency',
-      currency: 'INR',
-      maximumFractionDigits: 0,
-    }).format(amount || 0)
+  const changePage = (delta: number) => {
+    setPageNo(prev => Math.min(totalPages, Math.max(1, prev + delta)))
+    resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
-  const changePage = (pageChangeDirection = 'next') => {
-    if (pageChangeDirection === 'next') {
-      setPageNo(prev => Math.min(totalPages, prev + 1))
-    } else {
-      setPageNo(prev => Math.max(1, prev - 1))
-    }
-    setTimeout(() => {
-      if (resultContentRef) {
-        resultContentRef.current.scrollIntoView({
-          behavior: 'smooth',
-          block: 'start',
-        })
-      }
-    }, 10)
-  }
-
-  const getUtilizationColor = percentage => {
-    if (percentage >= 90) return 'high'
-    if (percentage >= 70) return 'medium'
-    return 'low'
-  }
-
-  const formatConstituencyName = (constituency, house, state) => {
-    // Handle special cases for Rajya Sabha members
-    if (constituency === 'Sitting Rajya Sabha' || constituency === 'Nominated Rajya Sabha') {
-      const type = constituency.includes('Nominated') ? 'Nominated' : 'Sitting'
-      return `${type} ${house}, ${state}`
-    }
-    return constituency
-  }
+  const title = urlQuery ? `Search results for “${urlQuery}”` : 'Search MPs'
+  const summary = isLoading
+    ? 'Searching…'
+    : error
+      ? ''
+      : `${totalCount.toLocaleString('en-IN')} ${totalCount === 1 ? 'MP' : 'MPs'}${
+          urlQuery ? ` match “${urlQuery}”` : ''
+        }`
 
   return (
-    <div className="search-results-page" ref={resultContentRef}>
-      <div className="search-header">
-        <div className="search-header-content">
-          <h1>Search Results</h1>
-          <div className="search-controls">
-            <SearchBar />
-            <Button
-              variant={showFilters ? 'default' : 'outline'}
-              className={`filter-toggle gap-2 ${showFilters ? 'active' : ''}`}
-              onClick={() => setShowFilters(!showFilters)}
-            >
-              <FiFilter />
-              <span>Filters</span>
-              {activeFilterCount > 0 && <span className="filter-badge">{activeFilterCount}</span>}
+    <div className="w-full min-w-0">
+      <Seo
+        title={urlQuery ? `Search: ${urlQuery}` : 'Search MPs'}
+        description="Search MPs by name, constituency or state and see how much of their MP fund was spent."
+        path="/mplads/search"
+        noindex
+      />
+
+      <PageHeader
+        title={<span className="[overflow-wrap:anywhere]">{title}</span>}
+        description="Find your MP by name, constituency or state, and see how much of their MP fund was spent."
+      />
+
+      <FilterBar aria-label="Search and filter MPs">
+        <FilterField label="Search" htmlFor="search-results-query" hideLabel grow>
+          <SearchBar
+            id="search-results-query"
+            initialQuery={urlQuery}
+            label="Search MPs, constituencies or states"
+            placeholder="Search MPs, constituencies or states…"
+          />
+        </FilterField>
+
+        <div
+          className={cn('w-full flex-col gap-3 sm:contents', showFilters ? 'flex' : 'hidden')}
+          id="search-results-filters"
+        >
+          <FilterPanel idPrefix="search-results" />
+        </div>
+
+        <FilterBarActions>
+          <Button
+            type="button"
+            variant="outline"
+            className="h-10 flex-1 gap-2 sm:hidden"
+            aria-expanded={showFilters}
+            aria-controls="search-results-filters"
+            onClick={() => setShowFilters(v => !v)}
+          >
+            <Filter aria-hidden="true" />
+            Filters
+            {activeFilterCount > 0 && (
+              <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-xs font-semibold text-primary-foreground">
+                {activeFilterCount}
+              </span>
+            )}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            className="h-10 flex-1 gap-2 sm:flex-none"
+            onClick={resetFilters}
+            disabled={activeFilterCount === 0}
+          >
+            <RotateCcw aria-hidden="true" />
+            Reset
+          </Button>
+        </FilterBarActions>
+      </FilterBar>
+
+      <div
+        className="mb-3 mt-5 flex scroll-mt-20 flex-wrap items-center gap-x-4 gap-y-2"
+        ref={resultsRef}
+      >
+        <p className="text-sm font-medium text-muted-foreground" aria-live="polite">
+          {summary}
+        </p>
+        <ActiveFilters />
+      </div>
+
+      {isLoading ? (
+        <ul
+          className="grid list-none grid-cols-1 gap-3 transition-opacity md:grid-cols-2 xl:grid-cols-3"
+          aria-busy="true"
+          aria-label="Loading results"
+        >
+          {Array.from({ length: 6 }, (_, i) => (
+            <li key={i} className={cn(cardClass, 'gap-2')}>
+              <span className="block h-4 w-3/5 animate-pulse rounded bg-muted motion-reduce:animate-none" />
+              <span className="block h-3 w-2/5 animate-pulse rounded bg-muted motion-reduce:animate-none" />
+              <span className="mt-1 block h-8 w-full animate-pulse rounded bg-muted motion-reduce:animate-none" />
+            </li>
+          ))}
+        </ul>
+      ) : error ? (
+        <div
+          className="flex flex-col items-center gap-2 rounded-xl border border-dashed px-4 py-10 text-center text-sm text-muted-foreground"
+          role="alert"
+        >
+          <p className="text-base font-semibold text-foreground">Couldn’t load results</p>
+          <p>Check your connection and try again.</p>
+          <Button type="button" variant="outline" className="mt-2" onClick={() => refetch()}>
+            Try again
+          </Button>
+        </div>
+      ) : results.length === 0 ? (
+        <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed px-4 py-10 text-center text-sm text-muted-foreground">
+          <p className="text-base font-semibold text-foreground">No MPs found</p>
+          <p>
+            {activeFilterCount > 0
+              ? 'Nothing matches this search with the current filters.'
+              : 'Check the spelling, or search by constituency or state instead.'}
+          </p>
+          {activeFilterCount > 0 && (
+            <Button type="button" variant="outline" className="mt-2" onClick={resetFilters}>
+              Reset filters
             </Button>
-          </div>
-        </div>
-      </div>
-
-      <div className="search-content">
-        <div className={`search-layout ${showFilters ? 'with-filters' : ''}`}>
-          {showFilters && (
-            <aside className="filter-sidebar">
-              <FilterPanel onClose={() => setShowFilters(false)} />
-            </aside>
           )}
-
-          <main className="search-results">
-            <div className="results-header">
-              <h2>
-                {isLoading
-                  ? 'Searching...'
-                  : results.length > 0
-                    ? `Found ${pagination.totalCount || pagination.total || results.length} results`
-                    : 'No results found'}
-              </h2>
-              {(urlQuery || filters.searchQuery) && (
-                <p className="search-query">for "{urlQuery || filters.searchQuery}"</p>
-              )}
-            </div>
-
-            {isLoading ? (
-              <div className="results-loading">
-                <div className="loading-spinner"></div>
-                <p>Loading results...</p>
-              </div>
-            ) : error ? (
-              <div className="results-error">
-                <p>Error loading results. Please try again.</p>
-              </div>
-            ) : results.length > 0 ? (
-              <div className="results-list">
-                {results.map(mp => (
-                  <Link
-                    key={mp._id || mp.id}
-                    to={`/mplads/mps/${encodeURIComponent(normalizeMPSlug(buildMPSlugHuman(mp, { lsTerm: filters?.lsTerm }) || String(mp._id || mp.id)))}`}
-                    className="result-card"
-                  >
-                    <div className="result-header">
-                      <div className="result-icon">
-                        <FiUser />
-                      </div>
-                      <div className="result-info">
-                        <h3 className="result-name">{mp.mpName || mp.name}</h3>
-                        <div className="result-meta">
-                          <span className="meta-item">
-                            <FiMapPin />
-                            {formatConstituencyName(mp.constituency, mp.house, mp.state)}
-                          </span>
-                          <span className="meta-item">{mp.house}</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="result-stats">
-                      <div className="stat">
-                        <span className="stat-label">Allocated</span>
-                        <span className="stat-value">
-                          {formatCurrency(mp.allocatedAmount || mp.totalAllocated)}
-                        </span>
-                      </div>
-                      <div className="stat">
-                        <span className="stat-label">Expenditure</span>
-                        <span className="stat-value">{formatCurrency(mp.totalExpenditure)}</span>
-                      </div>
-                      <div className="stat">
-                        <span className="stat-label">Utilization</span>
-                        <span
-                          className={`stat-value utilization-${getUtilizationColor(mp.utilizationPercentage)}`}
-                        >
-                          <FiTrendingUp />
-                          {mp.utilizationPercentage?.toFixed(1) || 0}%
-                        </span>
-                      </div>
-                    </div>
-                  </Link>
-                ))}
-              </div>
-            ) : (
-              <div className="no-results">
-                <p>No MPs found matching your search criteria.</p>
-                <p>Try adjusting your filters or search query.</p>
-              </div>
-            )}
-
-            {totalPages > 1 && (
-              <div className="pagination">
-                <Button
-                  variant="outline"
-                  disabled={!canGoPrev}
-                  className="pagination-btn"
-                  onClick={() => changePage('prev')}
-                >
-                  Previous
-                </Button>
-                <span className="pagination-info">
-                  Page {currentPage} of {totalPages}
-                </span>
-                <Button
-                  variant="outline"
-                  disabled={!canGoNext}
-                  className="pagination-btn"
-                  onClick={() => changePage('next')}
-                >
-                  Next
-                </Button>
-              </div>
-            )}
-          </main>
         </div>
-      </div>
+      ) : (
+        <ul
+          className={cn(
+            'grid list-none grid-cols-1 gap-3 transition-opacity md:grid-cols-2 xl:grid-cols-3',
+            isFetching && 'opacity-60'
+          )}
+          aria-busy={isFetching}
+        >
+          {results.map(mp => {
+            const id = mp._id || mp.id
+            const slug = normalizeMPSlug(
+              buildMPSlugHuman(mp, { lsTerm: filters?.lsTerm }) || String(id)
+            )
+            const utilization = Number(mp.utilizationPercentage) || 0
+            return (
+              <li key={id}>
+                <Link
+                  to={`/mplads/mps/${encodeURIComponent(slug)}`}
+                  className={cn(
+                    cardClass,
+                    'hover:border-ring/50 hover:shadow-[0_1px_3px_rgb(15_23_42/0.08)]'
+                  )}
+                >
+                  <span className="truncate text-[0.9375rem] font-semibold leading-snug">
+                    {mp.mpName || mp.name}
+                  </span>
+                  <span className="truncate text-[0.8125rem] text-muted-foreground">
+                    {formatConstituencyName(mp.constituency, mp.house, mp.state)} · {mp.house}
+                  </span>
+                  <dl className="mt-2 grid grid-cols-3 gap-2 border-t pt-2">
+                    <div>
+                      <dt className={statLabel}>MP fund</dt>
+                      <dd className={statValue}>
+                        {formatINRCompact(mp.allocatedAmount || mp.totalAllocated)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className={statLabel}>Spent</dt>
+                      <dd className={statValue}>{formatINRCompact(mp.totalExpenditure)}</dd>
+                    </div>
+                    <div>
+                      <dt className={statLabel}>Fund utilization</dt>
+                      <dd className={cn(statValue, LEVEL_TEXT[getUtilizationLevel(utilization)])}>
+                        {utilization.toFixed(1)}%
+                      </dd>
+                    </div>
+                  </dl>
+                </Link>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+
+      {!isLoading && !error && (
+        <Pagination
+          page={currentPage}
+          totalPages={totalPages}
+          onPageChange={p => changePage(p - currentPage)}
+          className="mt-6"
+        />
+      )}
     </div>
   )
 }

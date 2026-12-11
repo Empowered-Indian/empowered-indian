@@ -1,7 +1,6 @@
-import { FiSearch, FiFilter, FiRefreshCw, FiX } from 'react-icons/fi'
+import { Search, Filter, RefreshCw, X } from 'lucide-react'
 import { FilterLoadingState } from './LoadingState'
 import { Button } from '@/components/ui/button'
-import './ResultsFeedback.css'
 
 const ResultsFeedback = ({
   isLoading = false,
@@ -22,7 +21,7 @@ const ResultsFeedback = ({
   // Loading state
   if (isLoading && showLoadingInline) {
     return (
-      <div className="results-feedback results-loading">
+      <div className="my-3 flex items-center justify-center rounded-xl border bg-card px-3 py-2 text-sm sm:my-4 sm:px-4 sm:py-3">
         <FilterLoadingState
           filtersCount={activeFilterCount}
           message={hasSearch ? `Searching for "${searchQuery}"...` : 'Loading...'}
@@ -34,14 +33,12 @@ const ResultsFeedback = ({
   // No results state
   if (!hasResults && !isLoading) {
     return (
-      <div className="results-feedback results-empty">
-        <div className="results-empty-icon">
-          <FiSearch />
-        </div>
+      <div className="my-3 rounded-xl border bg-card px-4 py-6 text-center text-sm sm:my-4 sm:px-6 sm:py-8">
+        <Search className="mx-auto mb-3 h-6 w-6 text-muted-foreground" aria-hidden="true" />
 
-        <h3 className="results-empty-title">No {resultType} found</h3>
+        <h3 className="font-sans mb-2 text-base font-semibold sm:text-lg">No {resultType} found</h3>
 
-        <div className="results-empty-message">
+        <div className="mb-5 leading-normal text-muted-foreground">
           {hasSearch && hasFilters ? (
             <>
               No {resultType} match your search for <strong>"{searchQuery}"</strong> with current
@@ -58,9 +55,9 @@ const ResultsFeedback = ({
           )}
         </div>
 
-        <div className="results-empty-suggestions">
-          <p>Try:</p>
-          <ul>
+        <div className="mx-auto mb-5 max-w-[300px] text-left">
+          <p className="mb-2 font-medium text-muted-foreground">Try:</p>
+          <ul className="m-0 list-disc space-y-1 pl-5 text-muted-foreground marker:text-primary">
             {hasSearch && <li>Using different search terms</li>}
             {hasFilters && <li>Removing some filters</li>}
             <li>Checking your spelling</li>
@@ -68,15 +65,15 @@ const ResultsFeedback = ({
           </ul>
         </div>
 
-        <div className="results-empty-actions">
+        <div className="flex flex-col items-stretch justify-center gap-3 sm:flex-row sm:flex-wrap sm:items-center">
           {hasSearch && onClearSearch && (
             <Button
               variant="outline"
-              className="results-action-btn results-action-secondary gap-2"
+              className="justify-center"
               onClick={onClearSearch}
               aria-label="Clear search"
             >
-              <FiX />
+              <X aria-hidden="true" />
               Clear Search
             </Button>
           )}
@@ -84,11 +81,11 @@ const ResultsFeedback = ({
           {hasFilters && onClearFilters && (
             <Button
               variant="outline"
-              className="results-action-btn results-action-secondary gap-2"
+              className="justify-center"
               onClick={onClearFilters}
               aria-label="Clear all filters"
             >
-              <FiFilter />
+              <Filter aria-hidden="true" />
               Clear Filters
             </Button>
           )}
@@ -96,11 +93,11 @@ const ResultsFeedback = ({
           {onRetry && (
             <Button
               variant="default"
-              className="results-action-btn results-action-primary gap-2"
+              className="justify-center"
               onClick={onRetry}
               aria-label="Retry loading"
             >
-              <FiRefreshCw />
+              <RefreshCw aria-hidden="true" />
               Try Again
             </Button>
           )}
@@ -112,23 +109,23 @@ const ResultsFeedback = ({
   // Results found state
   if (hasResults && !isLoading) {
     return (
-      <div className="results-feedback results-summary">
-        <div className="results-summary-content">
-          <span className="results-count">
+      <div className="my-3 flex flex-col items-start justify-between gap-3 rounded-xl border bg-card px-3 py-2 text-sm sm:my-4 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2 sm:px-4 sm:py-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="num font-semibold text-foreground">
             {totalResults.toLocaleString()} {resultType}
             {hasSearch || hasFilters ? ' found' : ' available'}
           </span>
 
           {(hasSearch || hasFilters) && (
-            <div className="results-context">
+            <div className="flex flex-wrap items-center gap-1 text-muted-foreground">
               {hasSearch && (
-                <span className="results-search-context">
-                  for "<strong>{searchQuery}</strong>"
+                <span>
+                  for "<strong className="text-primary">{searchQuery}</strong>"
                 </span>
               )}
 
               {hasFilters && (
-                <span className="results-filter-context">
+                <span className="font-medium">
                   with {activeFilterCount} filter{activeFilterCount > 1 ? 's' : ''}
                 </span>
               )}
@@ -137,23 +134,25 @@ const ResultsFeedback = ({
         </div>
 
         {(hasSearch || hasFilters) && (
-          <div className="results-summary-actions">
+          <div className="flex items-center gap-2 self-end sm:self-auto">
             {hasSearch && onClearSearch && (
               <Button
                 variant="ghost"
-                className="results-clear-btn gap-2"
+                size="sm"
+                className="h-8 px-2 text-muted-foreground"
                 onClick={onClearSearch}
                 aria-label="Clear search"
                 title="Clear search"
               >
-                <FiX />
+                <X aria-hidden="true" />
               </Button>
             )}
 
             {hasFilters && onClearFilters && (
               <Button
                 variant="ghost"
-                className="results-clear-btn"
+                size="sm"
+                className="h-8 px-2 text-xs text-muted-foreground"
                 onClick={onClearFilters}
                 aria-label="Clear filters"
                 title="Clear all filters"
