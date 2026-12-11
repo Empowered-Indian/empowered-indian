@@ -1,157 +1,34 @@
-import { writeFile } from 'node:fs/promises'
+// Generates the sitemap index (public/sitemap.xml) and its section sitemaps:
+//   sitemap-static.xml, sitemap-states.xml, sitemap-mps-<house/term>.xml
+//
+// Runs before `vite build` (public/ is copied into dist/). If the API is slow or down the
+// committed sitemap files are left untouched and the build continues; set
+// SITEMAP_REQUIRE_DYNAMIC=true to fail instead.
+
+import { readdir, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { SITE_URL as CANONICAL_ORIGIN, canonicalUrl } from '../src/utils/seoContent.js'
+import { FRONTEND_DIR, SITE_URL, loadSeoData, mpEntries, stateEntries } from './lib/seo-data.mjs'
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const PUBLIC_DIR = path.join(FRONTEND_DIR, 'public')
+const XMLNS = 'http://www.sitemaps.org/schemas/sitemap/0.9'
+const MAX_URLS_PER_SITEMAP = 50000
 
-const DEFAULT_SITE_URL = 'https://empoweredindian.in'
-const DEFAULT_API_BASE_URL = 'https://api.empoweredindian.in/api'
-const OUTPUT_PATH = path.resolve(__dirname, '../public/sitemap.xml')
-const FETCH_TIMEOUT_MS = Number(process.env.SITEMAP_FETCH_TIMEOUT_MS || 15000)
-const MP_PAGE_LIMIT = Number(process.env.SITEMAP_MP_PAGE_LIMIT || 1000)
-const MAX_MP_PAGES = Number(process.env.SITEMAP_MAX_MP_PAGES || 20)
-const CURRENT_LOK_SABHA_TERM = Number(process.env.SITEMAP_CURRENT_LOK_SABHA_TERM || 18)
-const PREVIOUS_LOK_SABHA_TERM = Number(process.env.SITEMAP_PREVIOUS_LOK_SABHA_TERM || 17)
-
-const stripDiacritics = (str = '') => str.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
-
-const ordinal = n => {
-  const num = Number(n)
-  if (!Number.isFinite(num)) return ''
-  const s = ['th', 'st', 'nd', 'rd']
-  const v = num % 100
-  return num + (s[(v - 20) % 10] || s[v] || s[0])
-}
-
-const slugify = (str = '') => {
-  const s = stripDiacritics(String(str).toLowerCase())
-  return s
-    .replace(/&/g, ' and ')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .replace(/-{2,}/g, '-')
-}
-
-const normalizeMPSlug = (slug = '') => {
-  if (!slug) return ''
-  const s = slugify(String(slug))
-  if (!s) return s
-
-  const parts = s.split('-').filter(Boolean)
-  const base = []
-  let foundRajyaSabha = false
-  let foundGenericLokSabha = false
-  let foundOrdinalLokSabha = null
-  const isOrdinal = tok => /^(\d+)(st|nd|rd|th)$/.test(tok)
-
-  for (let i = 0; i < parts.length; ) {
-    const tok = parts[i]
-
-    if (isOrdinal(tok) && parts[i + 1] === 'lok' && parts[i + 2] === 'sabha') {
-      foundOrdinalLokSabha = `${tok}-lok-sabha`
-      i += 3
-      continue
-    }
-
-    if (tok === 'lok' && parts[i + 1] === 'sabha') {
-      foundGenericLokSabha = true
-      i += 2
-      continue
-    }
-
-    if (tok === 'rajya' && parts[i + 1] === 'sabha') {
-      foundRajyaSabha = true
-      i += 2
-      continue
-    }
-
-    base.push(tok)
-    i += 1
-  }
-
-  let normalized = base.join('-')
-  let suffix = ''
-  if (foundOrdinalLokSabha) suffix = foundOrdinalLokSabha
-  else if (foundGenericLokSabha) suffix = 'lok-sabha'
-  else if (foundRajyaSabha) suffix = 'rajya-sabha'
-
-  if (suffix) normalized = [normalized, suffix].filter(Boolean).join('-')
-  return normalized
-}
-
-const buildMPSlugHuman = (mp, opts = {}) => {
-  if (!mp) return ''
-  const { lsTerm, includeHouse = true, includeTerm = true } = opts
-  const parts = [mp.name || mp.mpName, mp.constituency, mp.state].filter(Boolean).map(slugify)
-  const house = String(mp.house || '').toLowerCase()
-
-  if (includeHouse && house) {
-    if (house.includes('lok')) {
-      if (includeTerm && (lsTerm || mp.lsTerm || mp.ls_term)) {
-        parts.push(slugify(`${ordinal(lsTerm || mp.lsTerm || mp.ls_term)} lok sabha`))
-      } else {
-        parts.push('lok-sabha')
-      }
-    } else if (house.includes('rajya')) {
-      parts.push('rajya-sabha')
-    }
-  }
-
-  return normalizeMPSlug(parts.filter(Boolean).join('-'))
-}
-
-const buildStateSlug = state =>
-  String(state || '')
-    .trim()
-    .toLowerCase()
-    .replace(/\s+/g, '-')
-
-const normalizeOrigin = value => {
-  const raw = String(value || DEFAULT_SITE_URL)
-    .trim()
-    .replace(/\/+$/, '')
-  if (!raw) return DEFAULT_SITE_URL
-  return raw
-}
-
-const normalizeApiBaseUrl = value => {
-  const raw = String(value || '')
-    .trim()
-    .replace(/\/+$/, '')
-  if (!raw || raw.includes('your-production-domain.com')) return DEFAULT_API_BASE_URL
-  return raw
-}
-
-const SITE_URL = normalizeOrigin(
-  process.env.SITEMAP_SITE_URL || process.env.SITE_URL || process.env.VITE_SITE_URL
-)
-
-const API_BASE_URL = normalizeApiBaseUrl(
-  process.env.SITEMAP_API_URL ||
-    process.env.API_URL ||
-    process.env.VITE_API_URL_PRODUCTION ||
-    process.env.VITE_API_URL
-)
-
+// Static routes. `data: true` = content changes with each data sync (gets <lastmod>).
 const STATIC_ROUTES = [
-  { path: '/', changefreq: 'weekly', priority: '1.0' },
-  { path: '/mplads', changefreq: 'daily', priority: '0.9' },
-  { path: '/mplads/mps', changefreq: 'daily', priority: '0.85' },
-  { path: '/mplads/states', changefreq: 'daily', priority: '0.85' },
-  { path: '/mplads/track-area', changefreq: 'daily', priority: '0.8' },
-  { path: '/mplads/compare', changefreq: 'weekly', priority: '0.75' },
-  { path: '/mplads/search', changefreq: 'daily', priority: '0.7' },
-  { path: '/mplads/report', changefreq: 'monthly', priority: '0.6' },
-  { path: '/about-us', changefreq: 'monthly', priority: '0.6' },
-  { path: '/faq', changefreq: 'monthly', priority: '0.5' },
-  { path: '/privacy-policy', changefreq: 'yearly', priority: '0.3' },
-  { path: '/terms-of-service', changefreq: 'yearly', priority: '0.3' },
+  { path: '/' },
+  { path: '/mplads', data: true },
+  { path: '/mplads/mps', data: true },
+  { path: '/mplads/states', data: true },
+  { path: '/mplads/track-area', data: true },
+  { path: '/mplads/compare', data: true },
+  { path: '/mplads/search' },
+  { path: '/mplads/report' },
+  { path: '/about-us' },
+  { path: '/faq' },
+  { path: '/privacy-policy' },
+  { path: '/terms-of-service' },
 ]
-
-const buildAbsoluteUrl = routePath => {
-  const normalizedPath = routePath === '/' ? '/' : `/${String(routePath).replace(/^\/+/, '')}`
-  return `${SITE_URL}${normalizedPath}`
-}
 
 const escapeXml = value =>
   String(value)
@@ -161,138 +38,113 @@ const escapeXml = value =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;')
 
-const fetchJson = async pathWithQuery => {
-  const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
-  const url = `${API_BASE_URL}${pathWithQuery.startsWith('/') ? pathWithQuery : `/${pathWithQuery}`}`
+// canonicalUrl() targets the production origin; honour a SITEMAP_SITE_URL override.
+const absoluteUrl = routePath =>
+  `${SITE_URL}${canonicalUrl(routePath).slice(CANONICAL_ORIGIN.length)}`
 
-  try {
-    const res = await fetch(url, { signal: controller.signal })
-    if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
-    return await res.json()
-  } finally {
-    clearTimeout(timeout)
-  }
-}
-
-const buildQuery = params => {
-  const search = new URLSearchParams()
-  Object.entries(params).forEach(([key, value]) => {
-    if (value !== undefined && value !== null && value !== '') search.set(key, String(value))
-  })
-  return search.toString()
-}
-
-const fetchAllMps = async params => {
-  const mps = []
-  let page = 1
-  let totalPages = 1
-
-  while (page <= totalPages && page <= MAX_MP_PAGES) {
-    const query = buildQuery({ page, limit: MP_PAGE_LIMIT, ...params })
-    const payload = await fetchJson(`/summary/mps?${query}`)
-    const pageMps = Array.isArray(payload?.data) ? payload.data : []
-    mps.push(...pageMps)
-
-    totalPages = Number(payload?.pagination?.totalPages || 1)
-    page += 1
-  }
-
-  return mps
-}
-
-const fetchDynamicRoutes = async () => {
-  if (process.env.SITEMAP_DYNAMIC === 'false') {
-    console.log('Skipped dynamic sitemap routes because SITEMAP_DYNAMIC=false')
-    return []
-  }
-
-  const [statesPayload, currentLokSabha, previousLokSabha, rajyaSabha] = await Promise.all([
-    fetchJson(`/summary/states?limit=200&ls_term=${CURRENT_LOK_SABHA_TERM}`),
-    fetchAllMps({ house: 'Lok Sabha', ls_term: CURRENT_LOK_SABHA_TERM }),
-    fetchAllMps({ house: 'Lok Sabha', ls_term: PREVIOUS_LOK_SABHA_TERM }),
-    fetchAllMps({ house: 'Rajya Sabha' }),
-  ])
-
-  const states = Array.isArray(statesPayload?.data) ? statesPayload.data : []
-  const stateRoutes = states
-    .map(item => buildStateSlug(item.state))
-    .filter(Boolean)
-    .map(slug => ({
-      path: `/mplads/states/${slug}`,
-      changefreq: 'daily',
-      priority: '0.7',
-    }))
-
-  const mpGroups = [
-    { records: currentLokSabha, lsTerm: CURRENT_LOK_SABHA_TERM },
-    { records: previousLokSabha, lsTerm: PREVIOUS_LOK_SABHA_TERM },
-    { records: rajyaSabha },
+const entryXml = (tag, { loc, lastmod }) =>
+  [
+    `  <${tag}>`,
+    `    <loc>${escapeXml(loc)}</loc>`,
+    lastmod ? `    <lastmod>${escapeXml(lastmod)}</lastmod>` : null,
+    `  </${tag}>`,
   ]
-  const mpRoutes = mpGroups.flatMap(({ records, lsTerm }) =>
-    records
-      .map(mp => buildMPSlugHuman(mp, { lsTerm }))
-      .filter(Boolean)
-      .map(slug => ({
-        path: `/mplads/mps/${slug}`,
-        changefreq: 'daily',
-        priority: '0.65',
-      }))
-  )
-
-  console.log(
-    [
-      'Fetched dynamic sitemap routes:',
-      `${stateRoutes.length} states`,
-      `${currentLokSabha.length} Lok Sabha ${CURRENT_LOK_SABHA_TERM} MPs`,
-      `${previousLokSabha.length} Lok Sabha ${PREVIOUS_LOK_SABHA_TERM} MPs`,
-      `${rajyaSabha.length} Rajya Sabha MPs`,
-    ].join(' ')
-  )
-  return [...stateRoutes, ...mpRoutes]
-}
-
-const toSitemapXml = routes => {
-  const seen = new Set()
-  const dedupedRoutes = routes.filter(route => {
-    const loc = buildAbsoluteUrl(route.path)
-    if (seen.has(loc)) return false
-    seen.add(loc)
-    return true
-  })
-
-  const urls = dedupedRoutes
-    .map(route => {
-      const tags = [
-        `    <loc>${escapeXml(buildAbsoluteUrl(route.path))}</loc>`,
-        route.changefreq ? `    <changefreq>${escapeXml(route.changefreq)}</changefreq>` : null,
-        route.priority ? `    <priority>${escapeXml(route.priority)}</priority>` : null,
-      ].filter(Boolean)
-
-      return `  <url>\n${tags.join('\n')}\n  </url>`
-    })
+    .filter(Boolean)
     .join('\n')
 
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`
+const urlsetXml = urls => {
+  const seen = new Set()
+  const body = urls
+    .filter(({ loc }) => !seen.has(loc) && seen.add(loc))
+    .map(url => entryXml('url', url))
+    .join('\n')
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="${XMLNS}">\n${body}\n</urlset>\n`
+}
+
+const sitemapIndexXml = sitemaps =>
+  `<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="${XMLNS}">\n${sitemaps
+    .map(sitemap => entryXml('sitemap', sitemap))
+    .join('\n')}\n</sitemapindex>\n`
+
+const buildSections = data => {
+  const lastmod = data.lastSync || undefined
+  const sections = [
+    {
+      file: 'sitemap-static.xml',
+      urls: STATIC_ROUTES.map(route => ({
+        loc: absoluteUrl(route.path),
+        lastmod: route.data ? lastmod : undefined,
+      })),
+    },
+    {
+      file: 'sitemap-states.xml',
+      urls: stateEntries(data).map(({ slug }) => ({
+        loc: absoluteUrl(`/mplads/states/${slug}`),
+        lastmod,
+      })),
+    },
+  ]
+
+  const byGroup = new Map()
+  for (const { slug, group } of mpEntries(data)) {
+    if (!byGroup.has(group.key)) byGroup.set(group.key, [])
+    byGroup.get(group.key).push({ loc: absoluteUrl(`/mplads/mps/${slug}`), lastmod })
+  }
+  for (const group of data.mpGroups) {
+    const urls = byGroup.get(group.key) || []
+    if (urls.length) sections.push({ file: `sitemap-mps-${group.key}.xml`, urls })
+  }
+
+  for (const section of sections) {
+    if (section.urls.length > MAX_URLS_PER_SITEMAP) {
+      throw new Error(
+        `${section.file} has ${section.urls.length} URLs (max ${MAX_URLS_PER_SITEMAP})`
+      )
+    }
+  }
+  return sections
 }
 
 const run = async () => {
-  let dynamicRoutes = []
+  let data
   try {
-    dynamicRoutes = await fetchDynamicRoutes()
+    data = await loadSeoData({ useCache: false })
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     if (process.env.SITEMAP_REQUIRE_DYNAMIC === 'true') {
       throw new Error(`Failed to fetch dynamic sitemap routes: ${message}`)
     }
-    console.warn(
-      `Warning: using static sitemap routes only. Dynamic route fetch failed: ${message}`
-    )
+    console.warn(`Warning: keeping the committed sitemap files. API data unavailable: ${message}`)
+    return
   }
 
-  const routes = [...STATIC_ROUTES, ...dynamicRoutes]
-  await writeFile(OUTPUT_PATH, toSitemapXml(routes), 'utf8')
-  console.log(`Generated ${routes.length} sitemap entries at ${OUTPUT_PATH}`)
+  const sections = buildSections(data)
+  const index = sections.map(section => ({
+    loc: absoluteUrl(`/${section.file}`),
+    lastmod: section.urls.some(url => url.lastmod) ? data.lastSync : undefined,
+  }))
+
+  // Remove section files from a previous run that are no longer referenced (e.g. a term change).
+  const keep = new Set(sections.map(section => section.file))
+  for (const file of await readdir(PUBLIC_DIR)) {
+    if (/^sitemap-.+\.xml$/.test(file) && !keep.has(file)) {
+      await unlink(path.join(PUBLIC_DIR, file))
+    }
+  }
+
+  await Promise.all(
+    sections.map(section =>
+      writeFile(path.join(PUBLIC_DIR, section.file), urlsetXml(section.urls), 'utf8')
+    )
+  )
+  await writeFile(path.join(PUBLIC_DIR, 'sitemap.xml'), sitemapIndexXml(index), 'utf8')
+
+  const total = sections.reduce((sum, section) => sum + section.urls.length, 0)
+  console.log(
+    `Generated sitemap index with ${sections.length} sitemaps, ${total} URLs, lastmod ${
+      data.lastSync || 'n/a'
+    }: ${sections.map(section => `${section.file}=${section.urls.length}`).join(', ')}`
+  )
 }
 
 run().catch(error => {

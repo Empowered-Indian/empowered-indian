@@ -11,9 +11,10 @@
   "scripts": {
     "dev": "vite --mode development",
     "sitemap": "node scripts/generate-sitemap.mjs",
-    "build": "node scripts/generate-sitemap.mjs && vite build --mode production",
+    "prerender": "node scripts/prerender.mjs",
+    "build": "node scripts/generate-sitemap.mjs && vite build --mode production && node scripts/prerender.mjs",
     "build:dev": "node scripts/generate-sitemap.mjs && vite build --mode development",
-    "build:prod": "node scripts/generate-sitemap.mjs && vite build --mode production",
+    "build:prod": "node scripts/generate-sitemap.mjs && vite build --mode production && node scripts/prerender.mjs",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "test": "vitest run",

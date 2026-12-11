@@ -69,6 +69,58 @@
         background: #ffffff;
       }
 
+      /* Prerendered MP/state summaries (scripts/prerender.mjs); replaced when React mounts. */
+      .initial-page-shell--prerendered h1 {
+        font-size: clamp(2rem, 7vw, 3.25rem);
+        line-height: 1.1;
+      }
+
+      .initial-page-shell--prerendered h2 {
+        margin: 32px 0 8px;
+        font-size: 1.25rem;
+      }
+
+      .initial-page-shell--prerendered a {
+        color: #b45309;
+      }
+
+      .initial-page-shell__stats {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+        gap: 12px;
+        margin: 28px 0 0;
+      }
+
+      .initial-page-shell__stats div {
+        padding: 14px 16px;
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+        background: #ffffff;
+      }
+
+      .initial-page-shell__stats dt {
+        color: #64748b;
+        font-size: 0.8125rem;
+      }
+
+      .initial-page-shell__stats dd {
+        margin: 4px 0 0;
+        font-size: 1.125rem;
+        font-weight: 700;
+      }
+
+      .initial-page-shell__list {
+        columns: 2 240px;
+        margin: 0;
+        padding-left: 18px;
+        color: #475569;
+        line-height: 1.7;
+      }
+
+      .initial-page-shell .initial-page-shell__links {
+        margin-top: 24px;
+      }
+
       html[data-initial-route='home'] .initial-mplads,
       html[data-initial-route='mplads'] .initial-home {
         display: none;
@@ -77,10 +129,6 @@
     <meta
       name="description"
       content="Empowered Indian makes government data accessible through searchable public datasets, citizen-friendly dashboards, MP profiles, MPLADS spending, and state-wise development work."
-    />
-    <meta
-      name="keywords"
-      content="Empowered Indian, government data, Indian public data, citizen dashboard, public spending, MP profiles, MPLADS dashboard"
     />
     <title>Empowered Indian - Making Government Data Accessible</title>
 
@@ -95,7 +143,6 @@
     <meta property="og:image:type" content="image/jpeg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:url" content="https://empoweredindian.in/" />
     <meta property="og:site_name" content="Empowered Indian" />
 
     <!-- Twitter -->
@@ -107,18 +154,52 @@
     />
     <meta name="twitter:image" content="https://empoweredindian.in/og-image.jpg" />
 
+    <!-- Site-wide structured data. Per-page JSON-LD is added by <Seo /> and the prerender step. -->
+    <script type="application/ld+json" data-seo="site">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": "https://empoweredindian.in/#organization",
+            "name": "Empowered Indian",
+            "url": "https://empoweredindian.in/",
+            "logo": "https://empoweredindian.in/favicon.svg",
+            "email": "contact@empoweredindian.in",
+            "sameAs": ["https://github.com/empowered-indian"]
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://empoweredindian.in/#website",
+            "name": "Empowered Indian",
+            "url": "https://empoweredindian.in/",
+            "publisher": { "@id": "https://empoweredindian.in/#organization" },
+            "inLanguage": "en-IN",
+            "potentialAction": {
+              "@type": "SearchAction",
+              "target": {
+                "@type": "EntryPoint",
+                "urlTemplate": "https://empoweredindian.in/mplads/search?q={search_term_string}"
+              },
+              "query-input": "required name=search_term_string"
+            }
+          }
+        ]
+      }
+    </script>
+
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       rel="preload"
       as="style"
-      href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,600;1,600&family=Outfit:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600&family=Outfit:wght@400;500;600;700;800&display=swap"
       onload="this.onload=null;this.rel='stylesheet'"
     />
     <noscript>
       <link
-        href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,600;1,600&family=Outfit:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap"
+        href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600&family=Outfit:wght@400;500;600;700;800&display=swap"
         rel="stylesheet"
       />
     </noscript>

@@ -1,11 +1,12 @@
 // General number formatter for Indian Rupee compact display
 // Examples: 1326.5 CR, 24.3 L, 950 K, 12,345
+// Compact Indian currency, the site-wide format: "₹1,326.5 Cr", "₹4.2 L".
 export function formatINRCompact(amount: any, options: any = {}) {
   const {
     maximumFractionDigits = 1,
     minimumFractionDigits = 0,
-    includeRupeeSymbol = false,
-    uppercaseUnits = true,
+    includeRupeeSymbol = true,
+    uppercaseUnits = false,
   } = options
 
   const normalized = Number(amount)
@@ -59,4 +60,10 @@ export function formatINRCurrency(amount: any, maximumFractionDigits = 0) {
     currency: 'INR',
     maximumFractionDigits,
   }).format(normalized)
+}
+
+// For the PDF reports: their built-in font has no ₹ glyph, so they keep the
+// older "1,326.5 CR" style without a symbol.
+export function formatINRCompactPlain(amount: any, options: any = {}) {
+  return formatINRCompact(amount, { includeRupeeSymbol: false, uppercaseUnits: true, ...options })
 }

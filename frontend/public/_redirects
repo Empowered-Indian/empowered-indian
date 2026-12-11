@@ -1,2 +1,22 @@
 /robots.txt /robots.txt 200
+
+# Canonical URLs have no trailing slash. Static routes only: Cloudflare Pages matches
+# "/x/" and "/x" separately and already redirects "/x/" to "/x" for prerendered
+# "/x.html" files. Never add a route here that also exists as dist/<route>/index.html
+# (Pages would redirect "/x" -> "/x/" and this rule "/x/" -> "/x": a loop).
+/mplads/ /mplads 301
+/mplads/dashboard/ /mplads/dashboard 301
+/mplads/mps/ /mplads/mps 301
+/mplads/states/ /mplads/states 301
+/mplads/track-area/ /mplads/track-area 301
+/mplads/compare/ /mplads/compare 301
+/mplads/search/ /mplads/search 301
+/mplads/report/ /mplads/report 301
+/about-us/ /about-us 301
+/faq/ /faq 301
+/privacy-policy/ /privacy-policy 301
+/terms-of-service/ /terms-of-service 301
+
+# SPA fallback. Real files in dist/ (assets, sitemaps, prerendered
+# /mplads/mps/<slug>.html and /mplads/states/<slug>.html) are served before this rule.
 /* /index.html 200

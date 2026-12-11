@@ -1,37 +1,44 @@
-// Optimized ECharts configuration with tree-shaking
-// This reduces bundle size from 1.05MB to ~300KB
+// Tree-shaken ECharts setup shared by every chart in the app.
+// Import `echarts` from here (never from 'echarts' directly). React charts should use
+// components/MPLADS/components/Charts/EChart.tsx, which binds echarts-for-react's core to it.
+//
+// Every series type / component used by any option object must be registered below:
+// an unregistered type renders nothing (only a console warning in development).
 
 // Core module
 import * as echarts from 'echarts/core'
 
-// Charts - import only what we use
-import { BarChart, LineChart } from 'echarts/charts'
+// Series types: bar/line (Dashboard, Compare, MagicType switch), pie
+// (MPPersonalityDistribution)
+import { BarChart, LineChart, PieChart } from 'echarts/charts'
 
-// Components - import only what we use
+// Components
 import {
   GridComponent,
-  TooltipComponent,
+  TooltipComponent, // also installs axisPointer (tooltip.axisPointer / xAxis.axisPointer)
   TitleComponent,
-  LegendComponent,
+  LegendComponent, // plain + scroll legends
+  ToolboxComponent, // dataView, magicType, restore, saveAsImage features
+  // StateAllocationChart uses an inside zoom plus a slider (a dataZoom entry without a
+  // `type` defaults to 'slider'), so register both.
+  DataZoomComponent,
 } from 'echarts/components'
 
-// Renderers - Canvas is lighter than SVG
-import { CanvasRenderer } from 'echarts/renderers'
+// Renderers: charts use both `renderer: 'svg'` and `renderer: 'canvas'`
+import { CanvasRenderer, SVGRenderer } from 'echarts/renderers'
 
-// Register only the components we need
 echarts.use([
-  // Charts
   BarChart,
   LineChart,
-
-  // Components
+  PieChart,
   GridComponent,
   TooltipComponent,
   TitleComponent,
   LegendComponent,
-
-  // Renderer
+  ToolboxComponent,
+  DataZoomComponent,
   CanvasRenderer,
+  SVGRenderer,
 ])
 
 // Export the configured echarts

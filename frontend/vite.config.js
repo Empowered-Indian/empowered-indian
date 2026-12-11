@@ -44,10 +44,10 @@ export default defineConfig(({ mode }) => ({
             if (id.includes('react-hot-toast')) {
               return 'toast'
             }
-            // Radix UI components - check BEFORE react to avoid mismatching
-            if (id.includes('@radix-ui')) {
-              return 'radix-ui'
-            }
+            // @radix-ui is intentionally NOT forced into one chunk: a single 'radix-ui'
+            // chunk (~34 kB gz) was statically imported by the entry because Button uses
+            // @radix-ui/react-slot, so every page paid for Select/Dialog/Tooltip/Slider/etc.
+            // Letting Rollup split it keeps each primitive with the routes that use it.
             if (id.includes('/echarts/') || id.includes('/zrender/')) {
               return 'charts'
             }
