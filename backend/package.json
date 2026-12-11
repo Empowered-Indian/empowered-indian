@@ -21,7 +21,7 @@
   "license": "AGPL-3.0",
   "description": "Empowered Indian backend API (Node/Express + MongoDB)",
   "engines": {
-    "node": ">=18.0.0"
+    "node": "24.x"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",
