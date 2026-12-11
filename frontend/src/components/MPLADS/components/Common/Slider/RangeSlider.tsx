@@ -41,10 +41,12 @@ const RangeSlider = ({
   const [internalValue, setInternalValue] = useState(value)
   const debounceTimerRef = useRef(null)
 
-  // Sync internal value with external value prop
+  // Sync with the parent only when the numbers change: parents often pass a new
+  // array literal every render, which would otherwise snap the handle back mid-drag.
+  const [valueMin, valueMax] = value
   useEffect(() => {
-    setInternalValue(value)
-  }, [value])
+    setInternalValue([valueMin, valueMax])
+  }, [valueMin, valueMax])
 
   // Debounced onChange function
   const debouncedOnChange = useCallback(
@@ -85,13 +87,11 @@ const RangeSlider = ({
   return (
     <div className={`range-slider ${className}`}>
       {/* Value display */}
-      <div className="range-slider__values flex justify-between items-center mb-3">
-        <div className="text-sm font-medium text-gray-700">{label}</div>
-        <div className="flex items-center gap-2 text-sm font-semibold text-gray-900">
-          <span>{formatDisplay(internalValue[0])}</span>
-          <span className="text-gray-400">-</span>
-          <span>{formatDisplay(internalValue[1])}</span>
-        </div>
+      <div className="range-slider__values mb-1 flex items-center justify-between gap-3">
+        <span className="text-sm font-medium text-foreground">{label}</span>
+        <span className="text-sm tabular-nums text-muted-foreground">
+          {formatDisplay(internalValue[0])} – {formatDisplay(internalValue[1])}
+        </span>
       </div>
 
       {/* Slider component */}
@@ -102,7 +102,8 @@ const RangeSlider = ({
         value={internalValue}
         onValueChange={handleValueChange}
         disabled={disabled}
-        aria-label={label}
+        minStepsBetweenThumbs={1}
+        thumbLabels={[`${label} minimum`, `${label} maximum`]}
         className="range-slider__container"
       />
     </div>

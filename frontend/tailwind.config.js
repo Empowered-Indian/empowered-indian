@@ -11,7 +11,34 @@ export default {
       },
     },
     extend: {
+      fontFamily: {
+        // Two families only: Outfit for everything, Cormorant for page titles.
+        sans: [
+          'Outfit',
+          '-apple-system',
+          'BlinkMacSystemFont',
+          'Segoe UI',
+          'system-ui',
+          'sans-serif',
+        ],
+        display: ['Cormorant Garamond', 'Georgia', 'Times New Roman', 'serif'],
+      },
+      maxWidth: {
+        page: '1280px',
+      },
       colors: {
+        // Fund-utilization levels (see utils/utilization.ts)
+        level: {
+          high: '#16a34a',
+          'high-fg': '#15803d',
+          'high-bg': '#f0fdf4',
+          medium: '#d97706',
+          'medium-fg': '#b45309',
+          'medium-bg': '#fffbeb',
+          low: '#dc2626',
+          'low-fg': '#b91c1c',
+          'low-bg': '#fef2f2',
+        },
         border: 'hsl(var(--border))',
         input: 'hsl(var(--input))',
         ring: 'hsl(var(--ring))',
