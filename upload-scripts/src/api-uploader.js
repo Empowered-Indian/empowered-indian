@@ -41,20 +41,81 @@ async function insertManyInBatches(collection, documents, label, batchSize = 100
   console.log(`✅ Uploaded ${documents.length} ${label}`)
 }
 
-async function reclaimSyncStorage(db) {
-  const expenditures = db.collection(COLLECTIONS.EXPENDITURES)
-  const obsoleteIndexes = ['workId_1', 'state_1_house_1_lsTerm_1']
+// The sync writes into staging copies and swaps them in at the end, so the
+// live collections keep serving the previous snapshot (with all their indexes)
+// for the whole run instead of being emptied and refilled.
+const STAGING_SUFFIX = '__sync_staging'
+const STAGED_COLLECTIONS = Object.fromEntries(
+  Object.entries(COLLECTIONS).map(([key, name]) => [key, `${name}${STAGING_SUFFIX}`])
+)
 
-  for (const indexName of obsoleteIndexes) {
-    try {
-      await expenditures.dropIndex(indexName)
-      console.log(`🧹 Removed expenditures.${indexName} to reclaim sync storage`)
-    } catch (indexError) {
-      if (!['IndexNotFound', 'NamespaceNotFound'].includes(indexError.codeName)) {
-        throw indexError
-      }
+async function collectionExists(db, name) {
+  const found = await db.listCollections({ name }, { nameOnly: true }).toArray()
+  return found.length > 0
+}
+
+async function dropStagingCollections(db) {
+  for (const name of Object.values(STAGED_COLLECTIONS)) {
+    if (await collectionExists(db, name)) {
+      await db.collection(name).drop()
     }
   }
+}
+
+/**
+ * Start each staging collection as a copy of its live collection. The upload
+ * steps then apply the same scoped delete/insert logic as before, so any scope
+ * the API did not return (for example an older Lok Sabha term) carries over.
+ */
+async function prepareStagingCollections(db) {
+  await dropStagingCollections(db)
+  for (const key of Object.keys(COLLECTIONS)) {
+    const live = COLLECTIONS[key]
+    const staging = STAGED_COLLECTIONS[key]
+    if (await collectionExists(db, live)) {
+      await db
+        .collection(live)
+        .aggregate([{ $match: {} }, { $out: staging }])
+        .toArray()
+    }
+    if (!(await collectionExists(db, staging))) {
+      await db.createCollection(staging)
+    }
+  }
+  console.log('🧪 Prepared staging collections from the live snapshot')
+}
+
+/**
+ * Recreate the live collection's indexes (including ones added outside this
+ * script) on the staging collection, so nothing is lost at swap time.
+ */
+async function copyLiveIndexes(db, live, staging) {
+  if (!(await collectionExists(db, live))) return
+  const existing = new Set((await db.collection(staging).indexes()).map(index => index.name))
+  for (const index of await db.collection(live).indexes()) {
+    if (index.name === '_id_' || existing.has(index.name)) continue
+    // eslint-disable-next-line no-unused-vars
+    const { key, v, ns, background, ...options } = index
+    try {
+      await db.collection(staging).createIndex(key, options)
+    } catch (indexError) {
+      console.warn(`Warning: Could not copy index ${live}.${index.name}:`, indexError.message)
+    }
+  }
+}
+
+/**
+ * Replace each live collection with its staging copy. Each rename is atomic,
+ * and all of them run back to back once every staging collection is ready.
+ */
+async function swapStagingIntoLive(db) {
+  for (const key of Object.keys(COLLECTIONS)) {
+    await copyLiveIndexes(db, COLLECTIONS[key], STAGED_COLLECTIONS[key])
+  }
+  for (const key of Object.keys(COLLECTIONS)) {
+    await db.renameCollection(STAGED_COLLECTIONS[key], COLLECTIONS[key], { dropTarget: true })
+  }
+  console.log('🔁 Swapped refreshed data into the live collections')
 }
 
 /**
@@ -90,8 +151,8 @@ function isValidRecord(record) {
 /**
  * Upload MPs data (extracted from allocations) - same logic as CSV uploader
  */
-async function uploadMPs(db, allAllocations) {
-  const mpsCollection = db.collection(COLLECTIONS.MPs)
+async function uploadMPs(db, allAllocations, names = COLLECTIONS) {
+  const mpsCollection = db.collection(names.MPs)
 
   // Extract unique MPs
   const mpsMap = new Map()
@@ -135,8 +196,8 @@ async function uploadMPs(db, allAllocations) {
 /**
  * Upload allocation data - same logic as CSV uploader
  */
-async function uploadAllocations(db, transformedData) {
-  const collection = db.collection(COLLECTIONS.ALLOCATIONS)
+async function uploadAllocations(db, transformedData, names = COLLECTIONS) {
+  const collection = db.collection(names.ALLOCATIONS)
 
   const allAllocations = [
     ...transformedData.lok_sabha.allocated_limit,
@@ -196,9 +257,9 @@ async function uploadAllocations(db, transformedData) {
 /**
  * Upload expenditure data - same logic as CSV uploader
  */
-async function uploadExpenditures(db, transformedData) {
-  const collection = db.collection(COLLECTIONS.EXPENDITURES)
-  const mpsCollection = db.collection(COLLECTIONS.MPs)
+async function uploadExpenditures(db, transformedData, names = COLLECTIONS) {
+  const collection = db.collection(names.EXPENDITURES)
+  const mpsCollection = db.collection(names.MPs)
   // Build a quick lookup map for MP identity -> _id
   const mpDocs = await mpsCollection
     .find({}, { projection: { name: 1, house: 1, constituency: 1 } })
@@ -256,9 +317,9 @@ async function uploadExpenditures(db, transformedData) {
 /**
  * Upload works completed data - same logic as CSV uploader
  */
-async function uploadWorksCompleted(db, transformedData) {
-  const collection = db.collection(COLLECTIONS.WORKS_COMPLETED)
-  const mpsCollection = db.collection(COLLECTIONS.MPs)
+async function uploadWorksCompleted(db, transformedData, names = COLLECTIONS) {
+  const collection = db.collection(names.WORKS_COMPLETED)
+  const mpsCollection = db.collection(names.MPs)
   const mpDocs = await mpsCollection
     .find({}, { projection: { name: 1, house: 1, constituency: 1 } })
     .toArray()
@@ -347,9 +408,9 @@ async function uploadWorksCompleted(db, transformedData) {
 /**
  * Upload works recommended data - same logic as CSV uploader
  */
-async function uploadWorksRecommended(db, transformedData) {
-  const collection = db.collection(COLLECTIONS.WORKS_RECOMMENDED)
-  const mpsCollection = db.collection(COLLECTIONS.MPs)
+async function uploadWorksRecommended(db, transformedData, names = COLLECTIONS) {
+  const collection = db.collection(names.WORKS_RECOMMENDED)
+  const mpsCollection = db.collection(names.MPs)
   const mpDocs = await mpsCollection
     .find({}, { projection: { name: 1, house: 1, constituency: 1 } })
     .toArray()
@@ -461,19 +522,23 @@ async function uploadWorksRecommended(db, transformedData) {
 /**
  * Calculate and store summaries (same logic as CSV uploader)
  */
-async function calculateSummaries(db, refreshedLokSabhaTerms = new Set([17, 18])) {
-  const summariesCollection = db.collection(COLLECTIONS.SUMMARIES)
+async function calculateSummaries(
+  db,
+  refreshedLokSabhaTerms = new Set([17, 18]),
+  names = COLLECTIONS
+) {
+  const summariesCollection = db.collection(names.SUMMARIES)
 
   // Clear existing summaries
   await summariesCollection.deleteMany({})
 
   // Calculate MP-wise summaries with enhanced metrics
   const mpSummaries = await db
-    .collection(COLLECTIONS.ALLOCATIONS)
+    .collection(names.ALLOCATIONS)
     .aggregate([
       {
         $lookup: {
-          from: COLLECTIONS.EXPENDITURES,
+          from: names.EXPENDITURES,
           let: {
             mpName: '$mpName',
             house: '$house',
@@ -518,7 +583,7 @@ async function calculateSummaries(db, refreshedLokSabhaTerms = new Set([17, 18])
       },
       {
         $lookup: {
-          from: COLLECTIONS.WORKS_COMPLETED,
+          from: names.WORKS_COMPLETED,
           let: {
             mpName: '$mpName',
             house: '$house',
@@ -565,7 +630,7 @@ async function calculateSummaries(db, refreshedLokSabhaTerms = new Set([17, 18])
       },
       {
         $lookup: {
-          from: COLLECTIONS.WORKS_RECOMMENDED,
+          from: names.WORKS_RECOMMENDED,
           let: {
             mpName: '$mpName',
             house: '$house',
@@ -607,7 +672,7 @@ async function calculateSummaries(db, refreshedLokSabhaTerms = new Set([17, 18])
       },
       {
         $lookup: {
-          from: COLLECTIONS.WORKS_COMPLETED,
+          from: names.WORKS_COMPLETED,
           let: {
             mpName: '$mpName',
             house: '$house',
@@ -641,7 +706,7 @@ async function calculateSummaries(db, refreshedLokSabhaTerms = new Set([17, 18])
       },
       {
         $lookup: {
-          from: COLLECTIONS.EXPENDITURES,
+          from: names.EXPENDITURES,
           let: {
             mpName: '$mpName',
             house: '$house',
@@ -680,7 +745,7 @@ async function calculateSummaries(db, refreshedLokSabhaTerms = new Set([17, 18])
       },
       {
         $lookup: {
-          from: COLLECTIONS.WORKS_RECOMMENDED,
+          from: names.WORKS_RECOMMENDED,
           let: {
             mpName: '$mpName',
             house: '$house',
@@ -966,7 +1031,7 @@ async function calculateSummaries(db, refreshedLokSabhaTerms = new Set([17, 18])
   // Create state-wise summaries (required by backend)
   console.log('📊 Creating state-wise summaries...')
   const stateSummaries = await db
-    .collection(COLLECTIONS.ALLOCATIONS)
+    .collection(names.ALLOCATIONS)
     .aggregate([
       {
         $group: {
@@ -977,7 +1042,7 @@ async function calculateSummaries(db, refreshedLokSabhaTerms = new Set([17, 18])
       },
       {
         $lookup: {
-          from: COLLECTIONS.EXPENDITURES,
+          from: names.EXPENDITURES,
           let: { state: '$_id.state', house: '$_id.house', lsTerm: '$_id.lsTerm' },
           pipeline: [
             {
@@ -1003,7 +1068,7 @@ async function calculateSummaries(db, refreshedLokSabhaTerms = new Set([17, 18])
       },
       {
         $lookup: {
-          from: COLLECTIONS.WORKS_RECOMMENDED,
+          from: names.WORKS_RECOMMENDED,
           let: { state: '$_id.state', house: '$_id.house', lsTerm: '$_id.lsTerm' },
           pipeline: [
             {
@@ -1029,7 +1094,7 @@ async function calculateSummaries(db, refreshedLokSabhaTerms = new Set([17, 18])
       },
       {
         $lookup: {
-          from: COLLECTIONS.WORKS_COMPLETED,
+          from: names.WORKS_COMPLETED,
           let: { state: '$_id.state', house: '$_id.house', lsTerm: '$_id.lsTerm' },
           pipeline: [
             {
@@ -1206,6 +1271,8 @@ async function syncMPLADSDataFromAPI(options = {}) {
   }
 
   const client = new MongoClient(MONGODB_URI, mongoOptions)
+  let db = null
+  let stagingInUse = false
 
   try {
     // Connect to MongoDB Atlas
@@ -1216,11 +1283,7 @@ async function syncMPLADSDataFromAPI(options = {}) {
       `🔗 Connection pool: ${mongoOptions.minPoolSize}-${mongoOptions.maxPoolSize} connections\n`
     )
 
-    const db = client.db(DATABASE_NAME)
-
-    // Atlas free-tier storage includes indexes. Reclaim obsolete index space
-    // before any replacement writes so an already-full cluster can recover.
-    await reclaimSyncStorage(db)
+    db = client.db(DATABASE_NAME)
 
     // Initialize API client with manual cookies if available
     console.log(
@@ -1336,17 +1399,25 @@ async function syncMPLADSDataFromAPI(options = {}) {
 
     console.log('\n📤 Starting MongoDB upload process...\n')
 
+    // Write everything into staging collections; the site keeps reading the
+    // previous snapshot until the swap below.
+    stagingInUse = true
+    await prepareStagingCollections(db)
+
     // Upload all data types (same order as CSV uploader)
-    const allAllocations = await uploadAllocations(db, transformedData)
-    await uploadMPs(db, allAllocations)
-    await uploadExpenditures(db, transformedData)
-    await uploadWorksCompleted(db, transformedData)
-    await uploadWorksRecommended(db, transformedData)
+    const allAllocations = await uploadAllocations(db, transformedData, STAGED_COLLECTIONS)
+    await uploadMPs(db, allAllocations, STAGED_COLLECTIONS)
+    await uploadExpenditures(db, transformedData, STAGED_COLLECTIONS)
+    await uploadWorksCompleted(db, transformedData, STAGED_COLLECTIONS)
+    await uploadWorksRecommended(db, transformedData, STAGED_COLLECTIONS)
 
     // Calculate summaries
     console.log('\n📊 Calculating MP summaries...')
     const refreshedLokSabhaTerms = new Set([17, 18])
-    await calculateSummaries(db, refreshedLokSabhaTerms)
+    await calculateSummaries(db, refreshedLokSabhaTerms, STAGED_COLLECTIONS)
+
+    await swapStagingIntoLive(db)
+    stagingInUse = false
 
     // Update data sync metadata for frontend
     const endTime = Date.now()
@@ -1409,6 +1480,15 @@ async function syncMPLADSDataFromAPI(options = {}) {
   } catch (error) {
     console.error('❌ Error during MPLADS API data sync:', error.message)
     console.error('Stack trace:', error.stack)
+    if (db && stagingInUse) {
+      // Live collections were never touched; just discard the partial staging data.
+      try {
+        await dropStagingCollections(db)
+        console.log('🧹 Discarded staging collections; live data is unchanged')
+      } catch (cleanupError) {
+        console.error('Could not drop staging collections:', cleanupError.message)
+      }
+    }
     throw error
   } finally {
     await client.close()
@@ -1433,4 +1513,9 @@ module.exports = {
   uploadWorksCompleted,
   uploadWorksRecommended,
   calculateSummaries,
+  COLLECTIONS,
+  STAGED_COLLECTIONS,
+  prepareStagingCollections,
+  swapStagingIntoLive,
+  dropStagingCollections,
 }
