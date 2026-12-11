@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { Github, Twitter, Mail, Heart, ExternalLink } from 'lucide-react'
+import { Github, Twitter, Mail, Heart } from 'lucide-react'
 import './SiteFooter.css'
 
 interface SiteFooterProps {
@@ -91,21 +91,6 @@ const SiteFooter = ({ extraInfo, className = '', showFaq = true }: SiteFooterPro
                 <Link to="/terms-of-service">Terms of Service</Link>
               </li>
             </ul>
-          </div>
-
-          {/* Sponsor */}
-          <div className="footer-links-group">
-            <h4 className="footer-heading">Supported By</h4>
-            <a
-              href="https://www.malpaniventures.com/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="footer-sponsor"
-            >
-              <span className="sponsor-name">Malpani Ventures</span>
-              <ExternalLink size={14} />
-            </a>
-            <p className="sponsor-description">Funded as a social impact initiative</p>
           </div>
         </div>
 

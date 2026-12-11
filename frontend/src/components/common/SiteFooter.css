@@ -29,10 +29,16 @@
   padding: 0 2rem;
 }
 
+/* MPLADS Layout.css also styles .footer-container (centered text); keep the
+   shared footer's own alignment regardless of which page CSS is loaded. */
+.site-footer .footer-container {
+  text-align: left;
+}
+
 /* Footer Grid */
 .footer-grid {
   display: grid;
-  grid-template-columns: 2fr 1fr 1fr 1fr;
+  grid-template-columns: 2fr 1fr 1fr;
   gap: 3rem;
   padding: 5rem 0 3rem;
 }
@@ -135,48 +141,6 @@
   color: var(--footer-link-hover);
 }
 
-/* Sponsor Section */
-.footer-sponsor {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.625rem 1rem;
-  background: white;
-  border: 1px solid var(--footer-border);
-  border-radius: 0;
-  text-decoration: none;
-  transition: all 0.2s ease;
-  margin-bottom: 0.75rem;
-}
-
-.footer-sponsor:hover {
-  border-color: var(--footer-accent);
-  box-shadow: 0 2px 8px hsla(38, 92%, 50%, 0.1);
-}
-
-.sponsor-name {
-  font-size: 0.875rem;
-  font-weight: 600;
-  color: var(--footer-heading);
-}
-
-.footer-sponsor svg {
-  color: var(--footer-text);
-  transition: color 0.2s ease;
-}
-
-.footer-sponsor:hover svg {
-  color: var(--footer-accent);
-}
-
-.sponsor-description {
-  font-size: 0.75rem;
-  color: var(--footer-text);
-  margin: 0;
-  line-height: 1.5;
-  font-weight: 400;
-}
-
 /* Extra Info */
 .footer-extra {
   font-size: 0.8125rem;
@@ -238,6 +202,17 @@
   .footer-brand {
     max-width: none;
     grid-column: span 2;
+    text-align: center;
+  }
+
+  .footer-tagline {
+    max-width: 420px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+
+  .footer-social {
+    justify-content: center;
   }
 }
 
@@ -272,10 +247,6 @@
     text-align: center;
   }
 
-  .footer-sponsor {
-    justify-content: center;
-  }
-
   .footer-bottom {
     flex-direction: column;
     gap: 0.75rem;
@@ -286,7 +257,6 @@
 /* Accessibility */
 .footer-links a:focus-visible,
 .social-link:focus-visible,
-.footer-sponsor:focus-visible,
 .footer-logo:focus-visible {
   outline: 2px solid var(--footer-primary);
   outline-offset: 2px;
@@ -297,8 +267,7 @@
     animation: none;
   }
   .social-link,
-  .footer-links a,
-  .footer-sponsor {
+  .footer-links a {
     transition: none;
   }
 }
