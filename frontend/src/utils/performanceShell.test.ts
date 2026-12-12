@@ -17,9 +17,18 @@ describe('performance shell configuration', () => {
     expect(cloudflareHeaders).toContain('Cache-Control: public, max-age=31536000, immutable')
   })
 
-  it('keeps Cloudflare Pages deep links routed to the SPA shell', () => {
+  it('routes app deep links to the SPA shell and leaves unknown paths to 404.html', () => {
     expect(cloudflareRedirects).toContain('/robots.txt /robots.txt 200')
-    expect(cloudflareRedirects).toContain('/* /index.html 200')
+    for (const route of ['/mplads', '/mplads/mps', '/mplads/states', '/faq', '/about-us']) {
+      expect(cloudflareRedirects).toContain(`${route} / 200`)
+    }
+    // A rewrite to /index.html makes Cloudflare Pages answer 308 -> "/".
+    expect(cloudflareRedirects).not.toMatch(/ \/index\.html 200/)
+    // A catch-all would turn every unknown path into a 200 and hide 404.html.
+    expect(cloudflareRedirects).not.toMatch(/^\/\* /m)
+    // Prerendered MP/state files must win over any rewrite.
+    expect(cloudflareRedirects).not.toContain('/mplads/mps/* ')
+    expect(cloudflareRedirects).not.toContain('/mplads/states/* ')
   })
 
   it('keeps deferred chart bundles out of the initial route graph', () => {
