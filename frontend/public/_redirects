@@ -17,6 +17,25 @@
 /privacy-policy/ /privacy-policy 301
 /terms-of-service/ /terms-of-service 301
 
-# SPA fallback. Real files in dist/ (assets, sitemaps, prerendered
-# /mplads/mps/<slug>.html and /mplads/states/<slug>.html) are served before this rule.
-/* /index.html 200
+# App routes. Real files in dist/ (assets, sitemaps, prerendered
+# /mplads/mps/<slug>.html and /mplads/states/<slug>.html) are served before these rules.
+# Any other path gets dist/404.html with a real HTTP 404 (written by scripts/prerender.mjs).
+/mplads /index.html 200
+/mplads/dashboard /index.html 200
+/mplads/track-area /index.html 200
+/mplads/compare /index.html 200
+/mplads/report /index.html 200
+/mplads/search /index.html 200
+/mplads/states /index.html 200
+/mplads/states/* /index.html 200
+/mplads/mps /index.html 200
+/mplads/mps/* /index.html 200
+/mplads/admin /index.html 200
+/about-us /index.html 200
+/faq /index.html 200
+/privacy-policy /index.html 200
+/terms-of-service /index.html 200
+/login /index.html 200
+/verify-email /index.html 200
+/unsubscribe-success /index.html 200
+/unsubscribe/* /index.html 200

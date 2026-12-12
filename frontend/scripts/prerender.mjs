@@ -185,6 +185,14 @@ const run = async () => {
     console.warn('Warning: dist/index.html title differs from DEFAULT_TITLE in seoContent.js')
   }
 
+  // Unknown addresses: Pages serves dist/404.html with HTTP 404 for any path that no
+  // file or _redirects rule matches. The app then renders its Not Found page.
+  await writeFile(
+    path.join(DIST_DIR, '404.html'),
+    template.replace('</head>', '    <meta name="robots" content="noindex" />\n  </head>'),
+    'utf8'
+  )
+
   // Start from a clean slate so pages of MPs no longer in the data are not left behind.
   await rm(path.join(DIST_DIR, 'mplads'), { recursive: true, force: true })
 
