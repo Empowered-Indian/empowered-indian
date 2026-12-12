@@ -38,10 +38,6 @@ export default defineConfig(({ mode }) => ({
             if (id.includes('@tanstack/react-query')) {
               return 'query'
             }
-            // Icons - check BEFORE react to avoid mismatching
-            if (id.includes('react-icons')) {
-              return 'icons'
-            }
             // Hot toast - check BEFORE react to avoid mismatching
             if (id.includes('react-hot-toast')) {
               return 'toast'

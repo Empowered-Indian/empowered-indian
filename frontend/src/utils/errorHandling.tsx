@@ -270,16 +270,14 @@ export const handleMutationError = (error, retry = null, context = '') => {
     toast.error(
       t => (
         <div>
-          <div style={{ marginBottom: '8px' }}>{message}</div>
+          <div className="mb-2">{message}</div>
           <Button
             variant="destructive"
+            size="sm"
+            className="h-8 px-3 text-xs"
             onClick={() => {
               toast.dismiss(t.id)
               retry()
-            }}
-            style={{
-              padding: '4px 8px',
-              fontSize: '12px',
             }}
           >
             Try Again

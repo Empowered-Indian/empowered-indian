@@ -1,6 +1,7 @@
 import { Navigate, useLocation } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { useAuth } from '../../hooks/useAuth'
+import { ShieldX } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 
 interface ProtectedRouteProps {
@@ -15,27 +16,12 @@ const ProtectedRoute = ({ children, requireAdmin = false }: ProtectedRouteProps)
   // Show loading while checking authentication
   if (loading) {
     return (
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'center',
-          alignItems: 'center',
-          height: '100vh',
-          flexDirection: 'column',
-          gap: '1rem',
-        }}
-      >
+      <div className="flex h-screen flex-col items-center justify-center gap-4" role="status">
         <div
-          style={{
-            width: '40px',
-            height: '40px',
-            border: '3px solid #e2e8f0',
-            borderTop: '3px solid #3b82f6',
-            borderRadius: '50%',
-            animation: 'spin 1s linear infinite',
-          }}
-        ></div>
-        <p style={{ color: '#64748b' }}>Checking authentication...</p>
+          className="h-10 w-10 animate-spin rounded-full border-[3px] border-border border-t-primary"
+          aria-hidden="true"
+        />
+        <p className="text-muted-foreground">Checking authentication...</p>
       </div>
     )
   }
@@ -46,42 +32,16 @@ const ProtectedRoute = ({ children, requireAdmin = false }: ProtectedRouteProps)
     return <Navigate to="/login" state={{ from: location }} replace />
   }
 
-  // Redirect to dashboard if admin access required but user is not admin
+  // Admin access required but user is not an admin
   if (requireAdmin && !isAdmin()) {
     return (
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'center',
-          alignItems: 'center',
-          height: '100vh',
-          flexDirection: 'column',
-          gap: '1rem',
-          textAlign: 'center',
-          padding: '2rem',
-        }}
-      >
-        <div
-          style={{
-            fontSize: '4rem',
-            color: '#ef4444',
-          }}
-        >
-          🚫
-        </div>
-        <h2 style={{ color: '#1e293b', marginBottom: '0.5rem' }}>Access Denied</h2>
-        <p style={{ color: '#64748b', marginBottom: '1.5rem' }}>
+      <div className="flex h-screen flex-col items-center justify-center gap-4 p-8 text-center">
+        <ShieldX className="h-14 w-14 text-destructive" aria-hidden="true" />
+        <h2 className="mb-2 text-2xl text-foreground">Access Denied</h2>
+        <p className="mb-6 text-muted-foreground">
           You don't have permission to access this area. Admin privileges required.
         </p>
-        <Button
-          variant="default"
-          onClick={() => window.history.back()}
-          style={{
-            padding: '0.75rem 1.5rem',
-          }}
-        >
-          Go Back
-        </Button>
+        <Button onClick={() => window.history.back()}>Go Back</Button>
       </div>
     )
   }

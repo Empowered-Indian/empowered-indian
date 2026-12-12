@@ -53,21 +53,8 @@ const ComparisonBarChart = ({
   // Don't render chart if no valid data
   if (!hasValidData) {
     return (
-      <div className="comparison-chart-container">
-        <div
-          style={{
-            minHeight: '300px',
-            maxHeight: '500px',
-            height: 'clamp(300px, 40vh, 500px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            color: '#666',
-            fontSize: '16px',
-          }}
-        >
-          No data available for comparison
-        </div>
+      <div className="flex h-[clamp(300px,40vh,500px)] items-center justify-center text-base text-muted-foreground">
+        No data available for comparison
       </div>
     )
   }
@@ -225,14 +212,7 @@ const ComparisonBarChart = ({
   })
 
   return (
-    <div
-      ref={setContainerEl}
-      className="comparison-chart-container"
-      style={{
-        width: '100%',
-        overflow: 'hidden',
-      }}
-    >
+    <div ref={setContainerEl} className="w-full overflow-hidden">
       <ReactECharts
         option={option}
         style={chartDimensions.style}
@@ -246,15 +226,7 @@ const ComparisonBarChart = ({
 
       {/* Mobile scroll hint */}
       {responsive.isMobile && chartData.categories && chartData.categories.length > 6 && (
-        <div
-          style={{
-            textAlign: 'center',
-            fontSize: '12px',
-            color: '#64748b',
-            marginTop: '8px',
-            padding: '4px',
-          }}
-        >
+        <div className="mt-2 p-1 text-center text-xs text-muted-foreground">
           Swipe or scroll to view more data points
         </div>
       )}
