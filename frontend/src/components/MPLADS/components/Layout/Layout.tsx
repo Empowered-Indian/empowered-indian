@@ -43,7 +43,7 @@ const Layout = () => {
   return (
     <div className="flex min-h-screen flex-col bg-[#f7fafc]">
       <Navigation />
-      <main className="flex-1 py-6 md:py-8">
+      <main className="min-h-svh flex-1 py-6 md:py-8">
         <div className="w-full px-4 lg:px-8">
           <Outlet />
         </div>
