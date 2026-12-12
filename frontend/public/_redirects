@@ -17,6 +17,25 @@
 /privacy-policy/ /privacy-policy 301
 /terms-of-service/ /terms-of-service 301
 
-# SPA fallback. Real files in dist/ (assets, sitemaps, prerendered
-# /mplads/mps/<slug>.html and /mplads/states/<slug>.html) are served before this rule.
-/* /index.html 200
+# App routes (rewrite to "/": a rewrite to "/index.html" makes Pages answer 308 -> "/"). Real files in dist/ (assets, sitemaps, prerendered
+# /mplads/mps/<slug>.html and /mplads/states/<slug>.html) are served before these rules.
+# MP/state pages without a prerendered file (none in practice) also get 404.html,
+# which still loads the app and shows the page.
+# Any other path gets dist/404.html with a real HTTP 404 (written by scripts/prerender.mjs).
+/mplads / 200
+/mplads/dashboard / 200
+/mplads/track-area / 200
+/mplads/compare / 200
+/mplads/report / 200
+/mplads/search / 200
+/mplads/states / 200
+/mplads/mps / 200
+/mplads/admin / 200
+/about-us / 200
+/faq / 200
+/privacy-policy / 200
+/terms-of-service / 200
+/login / 200
+/verify-email / 200
+/unsubscribe-success / 200
+/unsubscribe/* / 200
