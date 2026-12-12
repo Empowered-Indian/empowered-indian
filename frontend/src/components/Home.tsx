@@ -64,7 +64,7 @@ const REVEAL =
 
 const SECTION_HEADER = 'mb-12 flex flex-col items-center text-center min-[769px]:mb-16'
 const SECTION_LABEL =
-  'mb-5 inline-flex items-center gap-2 border border-amber-500 px-3.5 py-1 text-[0.6875rem] font-semibold leading-normal uppercase tracking-[0.15em] text-amber-500'
+  'mb-5 inline-flex items-center gap-2 border border-amber-500 px-3.5 py-1 text-[0.6875rem] font-semibold leading-normal uppercase tracking-[0.15em] text-amber-700'
 const SECTION_TITLE =
   'mb-4 font-display text-[clamp(2.25rem,4.5vw,3.5rem)] font-semibold leading-[1.1] text-foreground'
 const SECTION_SUBTITLE =
@@ -166,7 +166,7 @@ function Home() {
 
         <div className="relative z-10 mx-auto w-full max-w-[1200px]">
           <div className="mb-12 max-w-[700px] min-[769px]:mb-20">
-            <div className="mb-8 inline-flex items-center gap-2 border-b border-amber-500 py-1 text-[0.6875rem] font-semibold uppercase leading-normal tracking-[0.15em] text-amber-500 min-[481px]:text-[0.75rem]">
+            <div className="mb-8 inline-flex items-center gap-2 border-b border-amber-500 py-1 text-[0.6875rem] font-semibold uppercase leading-normal tracking-[0.15em] text-amber-700 min-[481px]:text-[0.75rem]">
               <Sparkles size={14} aria-hidden="true" />
               <span>Government Transparency Platform</span>
             </div>
@@ -266,7 +266,7 @@ function Home() {
                 <div className={cn(OUTLINE_ICON, 'h-14 w-14')}>
                   <BarChart3 size={24} aria-hidden="true" />
                 </div>
-                <span className="border border-green-600/20 bg-green-600/[0.08] px-3 py-1 text-[0.625rem] font-bold uppercase tracking-[0.1em] text-green-600">
+                <span className="border border-green-600/20 bg-green-600/[0.08] px-3 py-1 text-[0.625rem] font-bold uppercase tracking-[0.1em] text-green-700">
                   Live
                 </span>
               </div>
@@ -313,7 +313,7 @@ function Home() {
                 <div className={cn(OUTLINE_ICON, 'h-14 w-14 text-muted-foreground')}>
                   <Construction size={24} aria-hidden="true" />
                 </div>
-                <span className="border border-amber-500/20 bg-amber-500/[0.08] px-3 py-1 text-[0.625rem] font-bold uppercase tracking-[0.1em] text-amber-500">
+                <span className="border border-amber-500/20 bg-amber-500/[0.08] px-3 py-1 text-[0.625rem] font-bold uppercase tracking-[0.1em] text-amber-700">
                   Coming Soon
                 </span>
               </div>
