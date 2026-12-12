@@ -88,7 +88,11 @@ export const useConstituencySummary = params => {
 }
 
 // MPLADS hooks
-export const useMPDetails = (mpId, lsTermOverride = null) => {
+/**
+ * @param placeholderMp MP record to show until the API answers (e.g. from a prerendered
+ *   page). Not cached: the query still fetches, and its result replaces it.
+ */
+export const useMPDetails = (mpId, lsTermOverride = null, placeholderMp = null) => {
   const { filters } = useFilters()
   const baseParams = { ls_term: Number(lsTermOverride || filters.lsTerm || 18) }
   return useAnyQuery({
@@ -96,6 +100,7 @@ export const useMPDetails = (mpId, lsTermOverride = null) => {
     queryFn: () => mpladsAPI.getMPDetails(mpId, baseParams),
     staleTime: CACHE_TIMES.MP_DETAILS,
     enabled: !!mpId,
+    placeholderData: placeholderMp ? { success: true, data: { mp: placeholderMp } } : undefined,
   })
 }
 

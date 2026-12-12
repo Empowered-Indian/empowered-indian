@@ -13,6 +13,8 @@ export default defineConfig(({ mode }) => ({
   },
   build: {
     outDir: 'dist',
+    // Read by scripts/prerender.mjs (route preloads), then deleted from dist.
+    manifest: true,
     sourcemap: mode === 'development',
     minify: mode === 'production',
     chunkSizeWarningLimit: 500, // Warn for chunks > 500KB

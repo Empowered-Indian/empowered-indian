@@ -54,8 +54,44 @@ const metaContent = (html, attr, key, value) =>
     `${attr}="${key}"`
   )
 
+// JSON inside <script>: "<" escaped so text can never close the tag.
+const jsonScript = (id, value) =>
+  `\n    <script type="application/json" id="${id}">${JSON.stringify(value).replace(/</g, '\\u003c')}</script>`
+
+// The MP page uses this record (same fields as GET /mplads/mps/:id) to draw its header and
+// key figures at once, and to skip the slug -> id lookup; it still refetches fresh data.
+const mpPrerenderData = (mp, group, slug) => ({
+  kind: 'mp',
+  path: `/mplads/mps/${slug}`,
+  builtAt: new Date().toISOString(),
+  mp: { ...mp, name: mp.mpName, lsTerm: group.lsTerm || null },
+})
+
+/**
+ * <link rel="modulepreload"> for a lazily loaded route and everything it imports, so the
+ * browser fetches the route's code together with the app's instead of after it.
+ */
+const routePreloads = (manifest, routeName, alreadyLoaded) => {
+  // A route is listed under its source path, or under "_<Name>-<hash>.js" when Rollup
+  // turned it into a shared chunk; both carry name: "<Name>".
+  const entryKey = manifest && Object.keys(manifest).find(key => manifest[key].name === routeName)
+  if (!entryKey) return ''
+  const files = new Set()
+  const visit = key => {
+    const chunk = manifest[key]
+    if (!chunk || files.has(chunk.file)) return
+    files.add(chunk.file)
+    for (const dep of chunk.imports || []) visit(dep)
+  }
+  visit(entryKey)
+  return [...files]
+    .filter(file => !alreadyLoaded.has(file))
+    .map(file => `\n    <link rel="modulepreload" crossorigin href="/${file}" />`)
+    .join('')
+}
+
 /** Rewrites the head of the built index.html for one page and swaps in the body summary. */
-const renderPage = (template, seo, bodyHtml) => {
+const renderPage = (template, seo, bodyHtml, { head = '', bodyEnd = '' } = {}) => {
   const canonical = canonicalUrl(seo.path)
   let html = template
   html = replaceOnce(html, /<title>[\s\S]*?<\/title>/, '', '<title>')
@@ -82,12 +118,12 @@ const renderPage = (template, seo, bodyHtml) => {
       item => `<script type="application/ld+json" data-seo="page">${serializeJsonLd(item)}</script>`
     )
     .join('\n    ')
-  html = replaceOnce(html, /<\/head>/, `    ${jsonLd}\n  </head>`, '</head>')
+  html = replaceOnce(html, /<\/head>/, `    ${jsonLd}${head}\n  </head>`, '</head>')
 
   html = replaceOnce(
     html,
     /<div id="root">[\s\S]*<\/div>(\s*<\/body>)/,
-    (_, tail) => `<div id="root">\n${bodyHtml}\n    </div>${tail}`,
+    (_, tail) => `<div id="root">\n${bodyHtml}\n    </div>${bodyEnd}${tail}`,
     '#root'
   )
   return html
@@ -193,6 +229,20 @@ const run = async () => {
     'utf8'
   )
 
+  // Vite build manifest (build.manifest in vite.config.js): which files each route needs.
+  const manifestPath = path.join(DIST_DIR, '.vite/manifest.json')
+  const manifest = await readFile(manifestPath, 'utf8')
+    .then(JSON.parse)
+    .catch(() => null)
+  // Internal build file; never publish it.
+  await rm(path.join(DIST_DIR, '.vite'), { recursive: true, force: true })
+  const alreadyLoaded = new Set(
+    [...template.matchAll(/(?:src|href)="\/(assets\/[^"]+)"/g)].map(match => match[1])
+  )
+  const mpPreloads = routePreloads(manifest, 'MPDetail', alreadyLoaded)
+  const statePreloads = routePreloads(manifest, 'StateDetail', alreadyLoaded)
+  if (!manifest) console.warn('Warning: no Vite manifest; prerendered pages get no route preloads')
+
   // Start from a clean slate so pages of MPs no longer in the data are not left behind.
   await rm(path.join(DIST_DIR, 'mplads'), { recursive: true, force: true })
 
@@ -228,7 +278,11 @@ const run = async () => {
         renderPage(
           template,
           buildMpSeo(mp, { slug, lsTerm: group.lsTerm || undefined }),
-          mpBody(mp, group, stateSlugs)
+          mpBody(mp, group, stateSlugs),
+          {
+            head: mpPreloads,
+            bodyEnd: jsonScript('prerender-data', mpPrerenderData(mp, group, slug)),
+          }
         ),
     })),
     ...states.map(({ slug, stateInfo }) => ({
@@ -237,7 +291,8 @@ const run = async () => {
         renderPage(
           template,
           buildStateSeo(stateInfo, { slug, dateModified: data.lastSync || undefined }),
-          stateBody(stateInfo, mpsByState.get(stateInfo.state) || [])
+          stateBody(stateInfo, mpsByState.get(stateInfo.state) || []),
+          { head: statePreloads }
         ),
     })),
   ]

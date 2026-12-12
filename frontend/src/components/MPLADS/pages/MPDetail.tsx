@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useParams, Link, useLocation, useNavigate } from 'react-router-dom'
 import { BarChart3, CircleAlert, Copy } from 'lucide-react'
 import { useMPDetails, useMPWorks } from '../../../hooks/useApi'
+import { getPrerenderedMp } from '../../../utils/prerenderData'
 import { getUtilizationLevel } from '../../../utils/utilization'
 import ProjectListing from '../components/Projects/ProjectListing'
 import InfoTooltip from '../components/Common/InfoTooltip'
@@ -65,16 +66,18 @@ const MPDetail = () => {
   // Determine if route param contains an ID
   const idInParam = getIdFromSlug(mpId)
   const bareId = isBareObjectId(mpId) ? mpId : null
-  const effectiveId = idInParam || bareId || resolvedIdFromSlug
+  // Prerendered page for this MP: its id (no slug lookup) and figures to show right away.
+  const prerenderedMp = getPrerenderedMp(mpId)
+  const effectiveId = idInParam || bareId || resolvedIdFromSlug || prerenderedMp?.id || null
   const termInSlug = Number(String(mpId || '').match(/-(\d+)(?:st|nd|rd|th)-lok-sabha$/)?.[1] || 0)
-  const effectiveLsTerm = resolvedLsTerm || termInSlug || null
+  const effectiveLsTerm = resolvedLsTerm || termInSlug || prerenderedMp?.lsTerm || null
 
   // Fetch MP details
   const {
     data: mpData,
     isLoading: mpLoading,
     error: mpError,
-  } = useMPDetails(effectiveId, effectiveLsTerm)
+  } = useMPDetails(effectiveId, effectiveLsTerm, prerenderedMp)
 
   // Fetch MP works
   const { data: worksData, isLoading: worksLoading } = useMPWorks(effectiveId, {

@@ -233,7 +233,17 @@ const StateDetail = () => {
   ]
 
   if (stateLoading) {
-    return <LoadingState label="Loading state data..." className="min-h-[50vh]" />
+    // The name comes from the address, so the header is drawn before the figures arrive.
+    return (
+      <div className="w-full min-w-0" aria-busy="true">
+        <EntityHeader
+          back={{ to: '/mplads/states', label: 'Back to All States' }}
+          title={properStateName}
+          subtitle="Detailed MPLADS performance analysis"
+        />
+        <LoadingState label="Loading state data..." className="min-h-[50vh]" />
+      </div>
+    )
   }
 
   const stateFound = Boolean(stateInfo.state)
