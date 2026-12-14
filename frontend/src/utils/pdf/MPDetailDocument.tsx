@@ -29,8 +29,22 @@ const MPDetailDocument = ({ data }: any) => {
   const utilizationPercentage = mp.utilizationPercentage || 0
   const expenditurePercentage = mp.expenditurePercentage || 0
   const completionRate = mp.completionRate || 0
-  const inProgressPayments = mp.inProgressPayments || 0
-  const paymentGapPercentage = mp.paymentGapPercentage || 0
+  const unmatchedSpending = mp.inProgressPayments
+  const unmatchedShare = mp.paymentGapPercentage
+  const hasSpendingMatchData =
+    Number.isFinite(totalExpenditure) &&
+    totalExpenditure > 0 &&
+    Number.isFinite(unmatchedSpending) &&
+    unmatchedSpending >= 0 &&
+    Number.isFinite(unmatchedShare) &&
+    unmatchedShare >= 0
+  const unmatchedShareLabel = !hasSpendingMatchData
+    ? 'Not available'
+    : unmatchedShare === 0
+      ? '0%'
+      : unmatchedShare < 0.05
+        ? '<0.1%'
+        : `${unmatchedShare.toFixed(1)}%`
   const isLegacyMetrics = mp.utilizationDefinition === 'vendor_expenditure_legacy'
   const balanceAmount = isLegacyMetrics
     ? (mp.unspentAmount ?? 0)
@@ -45,12 +59,6 @@ const MPDetailDocument = ({ data }: any) => {
         : colors.accent
   const completionColor =
     completionRate >= 80 ? colors.success : completionRate >= 50 ? colors.warning : colors.accent
-  const paymentGapColor =
-    paymentGapPercentage <= 10
-      ? colors.success
-      : paymentGapPercentage <= 25
-        ? colors.warning
-        : colors.accent
   // Get works arrays - handle both direct payload structure and nested structure
   let completedWorks = completedWorksData.works || completedWorksData.completedWorks || []
   let recommendedWorks = recommendedWorksData.works || recommendedWorksData.recommendedWorks || []
@@ -234,20 +242,22 @@ const MPDetailDocument = ({ data }: any) => {
                   </Text>
                 </View>
                 <View style={styles.analysisMetric}>
-                  <Text style={styles.analysisMetricLabel}>In-Progress Payments</Text>
+                  <Text style={styles.analysisMetricLabel}>Unmatched spending amount</Text>
                   <Text style={styles.analysisMetricValue}>
-                    {formatINRCompact(inProgressPayments)}
+                    {hasSpendingMatchData ? formatINRCompact(unmatchedSpending) : 'Not available'}
                   </Text>
-                  <Text style={styles.analysisMetricSub}>Funds committed but incomplete</Text>
                 </View>
               </View>
               <View style={styles.analysisColumn}>
                 <View style={styles.analysisMetric}>
-                  <Text style={styles.analysisMetricLabel}>Payment Gap</Text>
-                  <Text style={[styles.analysisMetricValue, { color: paymentGapColor }]}>
-                    {paymentGapPercentage.toFixed(1)}%
+                  <Text style={styles.analysisMetricLabel}>
+                    Spending not matched to completed works
                   </Text>
-                  <Text style={styles.analysisMetricSub}>Unaccounted spending</Text>
+                  <Text style={styles.analysisMetricValue}>{unmatchedShareLabel}</Text>
+                  <Text style={styles.analysisMetricSub}>
+                    Share of total recorded spending on works with no matching completion record. A
+                    missing match does not mean the work is incomplete or the money is missing.
+                  </Text>
                 </View>
                 <View style={styles.analysisMetric}>
                   <Text style={styles.analysisMetricLabel}>Pending Works</Text>
