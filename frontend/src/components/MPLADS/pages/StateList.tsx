@@ -9,7 +9,7 @@ import { useFilters } from '../../../contexts/FilterContext'
 import { getPeriodLabel } from '../../../utils/lsTerm'
 import { sanitizeInput } from '../../../utils/inputSanitization'
 import Seo from '../../common/Seo'
-import { breadcrumbList } from '../../../utils/seoContent.js'
+import { buildStaticPageSeo } from '../../../utils/sitePages.js'
 import StateCardList from '../components/States/StateCardList'
 import ExportStatesListAsPdf from '../../../utils/exportStatesListAsPdf'
 import { Button } from '@/components/ui/button'
@@ -170,18 +170,7 @@ const StateList = () => {
     setSortOrder(field === 'name' ? 'asc' : 'desc')
   }
 
-  const seo = (
-    <Seo
-      title="MPLADS by state: MP fund spending in every state"
-      description="How much have MPs spent in your state? Compare MP fund (MPLADS) allocation, spending and works completed across all states and UTs."
-      path="/mplads/states"
-      jsonLd={breadcrumbList([
-        { name: 'Home', path: '/' },
-        { name: 'MPLADS', path: '/mplads' },
-        { name: 'Browse States', path: '/mplads/states' },
-      ])}
-    />
-  )
+  const seo = <Seo {...buildStaticPageSeo('/mplads/states')} />
 
   if (isLoading) {
     return (

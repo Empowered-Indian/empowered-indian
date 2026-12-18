@@ -21,7 +21,7 @@ import { FilterChip, ListHeading, PerformanceGroups, periodHint } from './listPa
 import { formatINRCompact } from '../../../utils/formatters'
 import { sanitizeInput } from '../../../utils/inputSanitization'
 import Seo from '../../common/Seo'
-import { breadcrumbList } from '../../../utils/seoContent.js'
+import { buildStaticPageSeo } from '../../../utils/sitePages.js'
 import { useFilters } from '../../../contexts/FilterContext'
 import { getPeriodLabel } from '../../../utils/lsTerm'
 
@@ -358,18 +358,7 @@ const MPList = () => {
 
   const isInitialLoading = isLoading && !data?.data && allMPs.length === 0
 
-  const seo = (
-    <Seo
-      title="All MPs: MP fund (MPLADS) spending by MP"
-      description="How much has your MP spent? See every MP's fund (MPLADS) allocation, money spent and works completed, and filter by house or utilization."
-      path="/mplads/mps"
-      jsonLd={breadcrumbList([
-        { name: 'Home', path: '/' },
-        { name: 'MPLADS', path: '/mplads' },
-        { name: 'Browse MPs', path: '/mplads/mps' },
-      ])}
-    />
-  )
+  const seo = <Seo {...buildStaticPageSeo('/mplads/mps')} />
 
   if (isInitialLoading) {
     return (

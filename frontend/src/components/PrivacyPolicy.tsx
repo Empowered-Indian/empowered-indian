@@ -1,14 +1,11 @@
 import Seo from './common/Seo'
+import { buildStaticPageSeo } from '../utils/sitePages.js'
 import { StaticPage, PROSE, LastUpdated } from './common/StaticPage'
 
 function PrivacyPolicy() {
   return (
     <>
-      <Seo
-        title="Privacy Policy"
-        description="How Empowered Indian collects, uses and protects information when you browse government data, subscribe to updates or contact us."
-        path="/privacy-policy"
-      />
+      <Seo {...buildStaticPageSeo('/privacy-policy')} />
       <StaticPage title="Privacy Policy">
         <LastUpdated>
           <strong>Last updated:</strong> July 29, 2025

@@ -8,6 +8,7 @@ import SearchBar from '../components/Search/SearchBar'
 import FilterPanel from '../components/Filters/FilterPanel'
 import ActiveFilters from '../components/Filters/ActiveFilters'
 import Seo from '../../common/Seo'
+import { buildStaticPageSeo } from '../../../utils/sitePages.js'
 import { FilterBar, FilterBarActions, FilterField } from '@/components/common/FilterBar'
 import { Button } from '@/components/ui/button'
 import { Pagination } from '@/components/common/data'
@@ -94,10 +95,8 @@ const SearchResults = () => {
   return (
     <div className="w-full min-w-0">
       <Seo
+        {...buildStaticPageSeo('/mplads/search')}
         title={urlQuery ? `Search: ${urlQuery}` : 'Search MPs'}
-        description="Search MPs by name, constituency or state and see how much of their MP fund was spent."
-        path="/mplads/search"
-        noindex
       />
 
       <PageHeader

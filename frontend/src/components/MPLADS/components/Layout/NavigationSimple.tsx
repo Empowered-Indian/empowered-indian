@@ -61,6 +61,7 @@ const getBreadcrumbLabel = (pathname: string): string => {
   if (pathname.startsWith('/mplads/mps/')) return 'MP'
   if (pathname.startsWith('/mplads/states/')) return 'State'
   if (pathname.startsWith('/mplads/search')) return 'Search'
+  if (pathname.startsWith('/mplads/guides/')) return 'Guide'
   const item = NAV_ITEMS.find(i => i.path === pathname.replace(/\/+$/, ''))
   return item?.title || 'Page'
 }

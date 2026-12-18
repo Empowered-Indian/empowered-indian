@@ -18,6 +18,8 @@ import MailingListForm from './MPLADS/components/Common/MailingListForm'
 import SiteFooter from './common/SiteFooter'
 import SiteHeader from './common/SiteHeader'
 import Seo from './common/Seo'
+import BrowseByState from './common/BrowseByState'
+import { buildStaticPageSeo } from '../utils/sitePages.js'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { formatCount } from '@/components/common/data'
@@ -139,11 +141,7 @@ function Home() {
       ref={rootRef}
       className="relative overflow-x-hidden bg-background font-sans text-foreground antialiased"
     >
-      <Seo
-        title="Empowered Indian: track how your MP spends the MP fund (MPLADS)"
-        description="See how much MP fund (MPLADS) money your MP has received and spent, and the projects in your area. Browse MPs, states and constituencies with official data."
-        path="/"
-      />
+      <Seo {...buildStaticPageSeo('/')} />
       <SiteHeader variant="overlay" />
 
       {/* Hero Section */}
@@ -343,6 +341,13 @@ function Home() {
               </div>
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* Browse by state: plain links to every state page and the MPLADS guides */}
+      <section className={cn('bg-background', SECTION_PAD, TOP_RULE)}>
+        <div className="mx-auto max-w-[1000px]">
+          <BrowseByState title="See MPLADS spending in your state" />
         </div>
       </section>
 

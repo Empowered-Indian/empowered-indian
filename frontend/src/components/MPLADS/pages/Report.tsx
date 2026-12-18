@@ -16,6 +16,7 @@ import {
 import { Label } from '@/components/ui/label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import Seo from '@/components/common/Seo'
+import { buildStaticPageSeo } from '../../../utils/sitePages.js'
 
 type ReportTab = 'feedback' | 'data-issue'
 
@@ -160,11 +161,7 @@ const Report = () => {
   return (
     <div className="w-full p-4 md:p-6">
       <div className="mb-8 text-center">
-        <Seo
-          title="Report an issue or send feedback"
-          description="Spotted wrong MPLADS data or a problem with the site? Tell us and we will look into it."
-          path="/mplads/report"
-        />
+        <Seo {...buildStaticPageSeo('/mplads/report')} />
         <h1 className="mb-2 text-2xl sm:text-3xl">Report an Issue</h1>
         <p className="text-base text-muted-foreground">
           Help us improve by reporting data issues or providing feedback

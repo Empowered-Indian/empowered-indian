@@ -5,26 +5,23 @@
   </url>
   <url>
     <loc>https://empoweredindian.in/mplads</loc>
-    <lastmod>2026-12-11</lastmod>
+    <lastmod>2026-12-17</lastmod>
   </url>
   <url>
     <loc>https://empoweredindian.in/mplads/mps</loc>
-    <lastmod>2026-12-11</lastmod>
+    <lastmod>2026-12-17</lastmod>
   </url>
   <url>
     <loc>https://empoweredindian.in/mplads/states</loc>
-    <lastmod>2026-12-11</lastmod>
+    <lastmod>2026-12-17</lastmod>
   </url>
   <url>
     <loc>https://empoweredindian.in/mplads/track-area</loc>
-    <lastmod>2026-12-11</lastmod>
+    <lastmod>2026-12-17</lastmod>
   </url>
   <url>
     <loc>https://empoweredindian.in/mplads/compare</loc>
-    <lastmod>2026-12-11</lastmod>
-  </url>
-  <url>
-    <loc>https://empoweredindian.in/mplads/search</loc>
+    <lastmod>2026-12-17</lastmod>
   </url>
   <url>
     <loc>https://empoweredindian.in/mplads/report</loc>
@@ -40,5 +37,11 @@
   </url>
   <url>
     <loc>https://empoweredindian.in/terms-of-service</loc>
+  </url>
+  <url>
+    <loc>https://empoweredindian.in/mplads/guides/what-is-mplads</loc>
+  </url>
+  <url>
+    <loc>https://empoweredindian.in/mplads/guides/mplads-portal-login</loc>
   </url>
 </urlset>

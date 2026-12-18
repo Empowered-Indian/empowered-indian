@@ -1,15 +1,12 @@
 import Seo from './common/Seo'
+import { buildStaticPageSeo } from '../utils/sitePages.js'
 import { StaticPage, PROSE, LastUpdated } from './common/StaticPage'
 
 // Date the terms text last changed. Update it whenever the terms change.
 const TermsOfService = () => {
   return (
     <StaticPage title="Terms of Service">
-      <Seo
-        title="Terms of Service"
-        description="The terms for using Empowered Indian and its MPLADS (MP fund) data, including how the data may be used and our disclaimers."
-        path="/terms-of-service"
-      />
+      <Seo {...buildStaticPageSeo('/terms-of-service')} />
       <LastUpdated>
         <strong>Last updated:</strong> <time dateTime="2025-09-06">6 September 2025</time>
       </LastUpdated>

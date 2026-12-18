@@ -22,6 +22,7 @@ import {
   type StatItem,
 } from '@/components/common/page'
 import Seo from '../../common/Seo'
+import BrowseByState from '../../common/BrowseByState'
 import { buildDashboardSeo } from '../../../utils/seoContent.js'
 
 const DASHBOARD_SEO = buildDashboardSeo()
@@ -304,6 +305,14 @@ const Dashboard = () => {
                 This dashboard provides transparency into how these funds are being utilized across
                 India.
               </p>
+              <p className="mt-2 text-sm">
+                <Link
+                  to="/mplads/guides/what-is-mplads"
+                  className="font-medium text-primary no-underline hover:underline"
+                >
+                  What is MPLADS? How the MP fund works →
+                </Link>
+              </p>
             </section>
 
             <section className="rounded-xl border bg-card p-4 sm:p-5">
@@ -333,6 +342,7 @@ const Dashboard = () => {
           </div>
         </div>
       )}
+      <BrowseByState className="mt-5" />
     </div>
   )
 }

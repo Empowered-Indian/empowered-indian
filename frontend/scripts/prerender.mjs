@@ -1,6 +1,8 @@
-// Post-build prerender of MP and state detail pages for crawlers and link previews.
+// Post-build prerender of the site's pages for crawlers and link previews.
 //
-// For every MP / state it copies dist/index.html to
+// It copies dist/index.html to
+//   dist/<route>.html               -> fixed routes (src/utils/sitePages.js), e.g. /mplads, /faq
+//   dist/index.html                 -> rewritten in place for the home page "/"
 //   dist/mplads/mps/<slug>.html     -> served by Cloudflare Pages at /mplads/mps/<slug>
 //   dist/mplads/states/<slug>.html  -> served at /mplads/states/<slug>
 // with page-specific <title>, description, canonical, Open Graph/Twitter tags, JSON-LD and
@@ -26,7 +28,10 @@ import {
   mpFacts,
   serializeJsonLd,
   stateFacts,
+  withSiteName,
 } from '../src/utils/seoContent.js'
+import { MPLADS_SECTION_LINKS, staticPages, stateLinks } from '../src/utils/sitePages.js'
+import { parseInlineLinks } from '../src/content/guides.js'
 import { FRONTEND_DIR, loadSeoData, mpEntries, stateEntries } from './lib/seo-data.mjs'
 
 const DIST_DIR = path.join(FRONTEND_DIR, process.env.PRERENDER_OUT_DIR || 'dist')
@@ -93,23 +98,29 @@ const routePreloads = (manifest, routeName, alreadyLoaded) => {
 /** Rewrites the head of the built index.html for one page and swaps in the body summary. */
 const renderPage = (template, seo, bodyHtml, { head = '', bodyEnd = '' } = {}) => {
   const canonical = canonicalUrl(seo.path)
+  const title = withSiteName(seo.title)
   let html = template
   html = replaceOnce(html, /<title>[\s\S]*?<\/title>/, '', '<title>')
   html = replaceOnce(
     html,
     /<meta\s+name="description"\s+content="[^"]*"\s*\/?>/,
     [
-      `<title>${escapeHtml(seo.title)}</title>`,
+      `<title>${escapeHtml(title)}</title>`,
       `<meta name="description" content="${escapeHtml(seo.description)}" />`,
-      `<link rel="canonical" href="${escapeHtml(canonical)}" />`,
-      `<meta property="og:url" content="${escapeHtml(canonical)}" />`,
+      // Same rule as <Seo />: a noindex page gets no canonical.
+      ...(seo.noindex
+        ? ['<meta name="robots" content="noindex, follow" />']
+        : [
+            `<link rel="canonical" href="${escapeHtml(canonical)}" />`,
+            `<meta property="og:url" content="${escapeHtml(canonical)}" />`,
+          ]),
     ].join('\n    '),
     'meta description'
   )
   html = metaContent(html, 'property', 'og:type', seo.type || 'website')
-  html = metaContent(html, 'property', 'og:title', seo.title)
+  html = metaContent(html, 'property', 'og:title', title)
   html = metaContent(html, 'property', 'og:description', seo.description)
-  html = metaContent(html, 'name', 'twitter:title', seo.title)
+  html = metaContent(html, 'name', 'twitter:title', title)
   html = metaContent(html, 'name', 'twitter:description', seo.description)
 
   const jsonLd = []
@@ -142,21 +153,84 @@ ${inner}
         </main>
       </div>`
 
-const mpBody = (mp, group, stateSlugs) => {
+const link = (href, label) => `<a href="${escapeHtml(href)}">${escapeHtml(label)}</a>`
+
+/** Text with [label](href) links (src/content/guides.js) as escaped HTML. */
+const richText = text =>
+  parseInlineLinks(text)
+    .map(part => ('href' in part ? link(part.href, part.label) : escapeHtml(part.text)))
+    .join('')
+
+const linkList = (items, indent = '            ') =>
+  items.map(item => `${indent}<li>${link(item.path, item.label)}</li>`).join('\n')
+
+const SECTION_LINKS_HTML = `
+          <h2>Explore MPLADS data</h2>
+          <ul class="initial-page-shell__list">
+${linkList(MPLADS_SECTION_LINKS)}
+          </ul>`
+
+const STATES_HTML = `
+          <h2>MPLADS spending by state</h2>
+          <ul class="initial-page-shell__list">
+${linkList(stateLinks())}
+          </ul>`
+
+const pct = n => `${(Number(n) || 0).toFixed(1)}%`
+const mpHref = slug => `/mplads/mps/${slug}`
+
+/**
+ * Prerendered MP page: key figures, a few plain sentences putting them in context (state
+ * average, rank in the state), links to the same seat in the other Lok Sabha term and to
+ * other MPs from the state, so the page is useful on its own and links onward.
+ */
+const mpBody = (mp, group, stateSlugs, related) => {
   const f = mpFacts(mp, { lsTerm: group.lsTerm })
   const stateSlug = stateSlugs.get(f.state)
+  const pending = Math.max(f.recommended - f.completed, 0)
+  const unspent = Math.max(f.allocated - f.spent, 0)
+  const spentShare = f.allocated > 0 ? (f.spent / f.allocated) * 100 : 0
+  const seatPhrase = f.isRajyaSabha ? `from ${f.state}` : `for ${f.constituency}, ${f.state}`
+
+  const sentences = [
+    `${f.name} has spent ${formatInrWords(f.spent)} of the ${formatInrWords(f.allocated)} MP fund (MPLADS) allocated so far (${pct(spentShare)}), leaving ${formatInrWords(unspent)} not yet spent.`,
+    `Works worth ${formatInrWords(f.recommendedAmount)} have been recommended: ${formatCount(f.completed)} of ${formatCount(f.recommended)} works are complete and ${formatCount(pending)} are still pending.`,
+  ]
+  if (related.rank && related.peerCount > 1) {
+    sentences.push(
+      `Among the ${formatCount(related.peerCount)} ${f.state} MPs in the ${related.peerLabel}, ${f.name} ranks ${related.rank} by money spent; on average they have spent ${formatInrWords(related.averageSpent)} each.`
+    )
+  }
+
+  const otherTerm = related.otherTerm
+    ? `
+          <p>${escapeHtml(f.constituency)} in the ${escapeHtml(related.otherTerm.label)}: ${link(mpHref(related.otherTerm.slug), related.otherTerm.name)}.</p>`
+    : ''
+
+  const peers = related.peers.length
+    ? `
+          <h2>Other ${escapeHtml(related.peerLabel)} MPs from ${escapeHtml(f.state)}</h2>
+          <ul class="initial-page-shell__list">
+${related.peers
+  .map(
+    peer =>
+      `            <li>${link(mpHref(peer.slug), peer.name)}${peer.seat ? ` (${escapeHtml(peer.seat)})` : ''}: ${escapeHtml(formatInrWords(peer.spent))} spent</li>`
+  )
+  .join('\n')}
+          </ul>`
+    : ''
+
   const links = [
-    stateSlug
-      ? `<a href="/mplads/states/${escapeHtml(stateSlug)}">MPLADS in ${escapeHtml(f.state)}</a>`
-      : null,
-    '<a href="/mplads/mps">All MPs</a>',
-    '<a href="/mplads/states">All states</a>',
+    stateSlug ? link(`/mplads/states/${stateSlug}`, `MPLADS in ${f.state}`) : null,
+    link('/mplads/mps', 'All MPs'),
+    link('/mplads/states', 'All states'),
+    link('/mplads/guides/what-is-mplads', 'What is MPLADS?'),
   ].filter(Boolean)
 
   return shell(
     '<a href="/mplads">MPLADS</a> / <a href="/mplads/mps">MPs</a>',
     `          <h1>${escapeHtml(f.name)}</h1>
-          <p>How much has ${escapeHtml(f.name)} spent from the MP fund (MPLADS)? ${escapeHtml(f.name)} is the ${escapeHtml(f.house)} MP ${escapeHtml(f.isRajyaSabha ? `from ${f.state}` : `for ${f.constituency}, ${f.state}`)}.</p>
+          <p>How much has ${escapeHtml(f.name)} spent from the MP fund (MPLADS)? ${escapeHtml(f.name)} is the ${escapeHtml(f.house)} MP ${escapeHtml(seatPhrase)}.</p>
           <dl class="initial-page-shell__stats">
             ${stat('Constituency', f.isRajyaSabha ? f.state : f.constituency)}
             ${stat('State', f.state)}
@@ -165,7 +239,44 @@ const mpBody = (mp, group, stateSlugs) => {
             ${stat('Recommended for works', formatInrWords(f.recommendedAmount))}
             ${stat('Works completed', `${formatCount(f.completed)} of ${formatCount(f.recommended)}`)}
           </dl>
+          <h2>MP fund (MPLADS) spending at a glance</h2>
+          <p>${sentences.map(escapeHtml).join(' ')}</p>
+          <p>Open the projects list on this page to see each work ${escapeHtml(f.name)} recommended, what it cost and what has been paid.</p>${otherTerm}${peers}
           <p class="initial-page-shell__links">${links.join(' · ')}</p>`
+  )
+}
+
+/** Body of a fixed route: heading, intro, guide text if any, and onward links. */
+const staticBody = (page, extraHtml = '') => {
+  const guide = page.guide
+  const guideHtml = guide
+    ? [
+        ...guide.sections.map(
+          section => `
+          <h2>${escapeHtml(section.heading)}</h2>
+${section.blocks
+  .map(block =>
+    'ul' in block
+      ? `          <ul>\n${block.ul.map(item => `            <li>${richText(item)}</li>`).join('\n')}\n          </ul>`
+      : `          <p>${richText(block.p)}</p>`
+  )
+  .join('\n')}`
+        ),
+        `
+          <h2>Frequently asked questions</h2>
+${guide.faqs.map(faq => `          <h3>${escapeHtml(faq.q)}</h3>\n          <p>${richText(faq.a)}</p>`).join('\n')}`,
+      ].join('')
+    : ''
+  const blocks = String(page.links || '')
+    .split('+')
+    .map(kind => (kind === 'states' ? STATES_HTML : kind === 'sections' ? SECTION_LINKS_HTML : ''))
+    .join('')
+  const crumb = page.seo.path === '/' ? 'Empowered Indian' : '<a href="/">Empowered Indian</a>'
+
+  return shell(
+    crumb,
+    `          <h1>${escapeHtml(page.heading)}</h1>
+          <p>${escapeHtml(page.intro)}</p>${guideHtml}${extraHtml}${blocks}`
   )
 }
 
@@ -199,6 +310,107 @@ ${mpItems}
           }
           <p class="initial-page-shell__links"><a href="/mplads/states">All states</a> · <a href="/mplads/mps">All MPs</a></p>`
   )
+}
+
+const PEERS_LISTED = 12
+
+// Some 17th Lok Sabha names carry the term in the source data: "Name(17th Lok Sabha)".
+const plainName = name => String(name).replace(/\s*\(\d+(?:st|nd|rd|th) Lok Sabha\)\s*$/i, '')
+
+const groupLabel = group => (group.lsTerm ? `${ordinalTerm(group.lsTerm)} Lok Sabha` : group.house)
+const ordinalTerm = n => {
+  const v = Number(n) % 100
+  const suffix = ['th', 'st', 'nd', 'rd'][(v - 20) % 10] || ['th', 'st', 'nd', 'rd'][v] || 'th'
+  return `${n}${suffix}`
+}
+
+/**
+ * For each MP: other MPs from the same state in the same house/term (by money spent),
+ * the MP's rank among them, and the MP for the same seat in the other Lok Sabha term.
+ */
+const buildRelated = entries => {
+  const byGroupState = new Map()
+  const bySeat = new Map()
+  for (const entry of entries) {
+    const key = `${entry.group.key}|${entry.mp.state}`
+    if (!byGroupState.has(key)) byGroupState.set(key, [])
+    byGroupState.get(key).push(entry)
+    if (entry.group.house === 'Lok Sabha' && entry.mp.constituency) {
+      const seat = `${entry.mp.state}|${String(entry.mp.constituency).toLowerCase()}`
+      if (!bySeat.has(seat)) bySeat.set(seat, [])
+      bySeat.get(seat).push(entry)
+    }
+  }
+  const spentOf = entry => Number(entry.mp.totalExpenditure) || 0
+  for (const list of byGroupState.values()) list.sort((a, b) => spentOf(b) - spentOf(a))
+
+  return entry => {
+    const list = byGroupState.get(`${entry.group.key}|${entry.mp.state}`) || [entry]
+    const rank = list.indexOf(entry) + 1
+    const peers = list
+      .filter(other => other !== entry)
+      .slice(0, PEERS_LISTED)
+      .map(other => {
+        const m = mpFacts(other.mp, { lsTerm: other.group.lsTerm })
+        return {
+          slug: other.slug,
+          name: plainName(m.name),
+          seat: m.isRajyaSabha ? '' : m.constituency,
+          spent: m.spent,
+        }
+      })
+    let otherTerm = null
+    if (entry.group.house === 'Lok Sabha' && entry.mp.constituency) {
+      const seat = `${entry.mp.state}|${String(entry.mp.constituency).toLowerCase()}`
+      const match = (bySeat.get(seat) || []).find(other => other.group.key !== entry.group.key)
+      if (match) {
+        otherTerm = {
+          slug: match.slug,
+          name: plainName(mpFacts(match.mp).name),
+          label: groupLabel(match.group),
+        }
+      }
+    }
+    return {
+      rank: rank > 0 ? ordinalTerm(rank) : null,
+      peerCount: list.length,
+      peerLabel: groupLabel(entry.group),
+      averageSpent: list.reduce((sum, item) => sum + spentOf(item), 0) / list.length,
+      peers,
+      otherTerm,
+    }
+  }
+}
+
+/** /mplads/mps: links to every current Lok Sabha and Rajya Sabha MP, grouped by state. */
+const currentMpsByStateHtml = data => {
+  const current = new Set(
+    [data.mpGroups[0]?.key, data.mpGroups.find(g => g.house === 'Rajya Sabha')?.key].filter(Boolean)
+  )
+  const byState = new Map()
+  for (const entry of mpEntries(data)) {
+    if (!current.has(entry.group.key)) continue
+    if (!byState.has(entry.mp.state)) byState.set(entry.mp.state, [])
+    byState.get(entry.mp.state).push(entry)
+  }
+  return [...byState.keys()]
+    .sort((a, b) => a.localeCompare(b))
+    .map(state => {
+      const items = byState
+        .get(state)
+        .map(({ slug, mp, group }) => {
+          const m = mpFacts(mp, { lsTerm: group.lsTerm })
+          const seat = m.isRajyaSabha ? 'Rajya Sabha' : m.constituency
+          return `            <li>${link(mpHref(slug), m.name)} (${escapeHtml(seat)})</li>`
+        })
+        .join('\n')
+      return `
+          <h2>MPs from ${escapeHtml(state)}</h2>
+          <ul class="initial-page-shell__list">
+${items}
+          </ul>`
+    })
+    .join('')
 }
 
 const runPool = async (items, limit, worker) => {
@@ -246,17 +458,47 @@ const run = async () => {
   // Start from a clean slate so pages of MPs no longer in the data are not left behind.
   await rm(path.join(DIST_DIR, 'mplads'), { recursive: true, force: true })
 
-  let data
+  let data = null
   try {
     data = await loadSeoData()
   } catch (error) {
-    console.warn(`Warning: skipping prerender, API data unavailable: ${error.message}`)
-    return
+    console.warn(`Warning: API data unavailable, prerendering fixed pages only: ${error.message}`)
   }
+
+  // Fixed routes need no API data, so they are always written (they replace the SPA
+  // rewrites in public/_redirects). "/" is dist/index.html itself and is written last,
+  // since every other page is rendered from the original template.
+  const fixedPages = staticPages()
+  const mpsListExtra = data ? currentMpsByStateHtml(data) : ''
+  let homeHtml = null
+  let fixedWritten = 0
+  for (const [route, page] of fixedPages) {
+    const html = renderPage(
+      template,
+      page.seo,
+      staticBody(page, route === '/mplads/mps' ? mpsListExtra : '')
+    )
+    if (route === '/') {
+      homeHtml = html
+      continue
+    }
+    const files = [route, ...(route === '/mplads' ? ['/mplads/dashboard'] : [])]
+    for (const file of files) {
+      const target = path.join(DIST_DIR, `${file.slice(1)}.html`)
+      await mkdir(path.dirname(target), { recursive: true })
+      await writeFile(target, html, 'utf8')
+      fixedWritten += 1
+    }
+  }
+  if (homeHtml) await writeFile(templatePath, homeHtml, 'utf8')
+  console.log(`Prerendered ${fixedWritten + (homeHtml ? 1 : 0)} fixed pages`)
+
+  if (!data) return
 
   const mps = mpEntries(data)
   const states = stateEntries(data)
   const stateSlugs = new Map(states.map(({ slug, stateInfo }) => [stateInfo.state, slug]))
+  const relatedFor = buildRelated(mps)
 
   // State pages list the MPs shown by the page's default "Both Houses" view:
   // current Lok Sabha + Rajya Sabha.
@@ -272,16 +514,19 @@ const run = async () => {
   }
 
   const pages = [
-    ...mps.map(({ slug, mp, group }) => ({
-      file: path.join(DIST_DIR, 'mplads/mps', `${slug}.html`),
+    ...mps.map(entry => ({
+      file: path.join(DIST_DIR, 'mplads/mps', `${entry.slug}.html`),
       render: () =>
         renderPage(
           template,
-          buildMpSeo(mp, { slug, lsTerm: group.lsTerm || undefined }),
-          mpBody(mp, group, stateSlugs),
+          buildMpSeo(entry.mp, { slug: entry.slug, lsTerm: entry.group.lsTerm || undefined }),
+          mpBody(entry.mp, entry.group, stateSlugs, relatedFor(entry)),
           {
             head: mpPreloads,
-            bodyEnd: jsonScript('prerender-data', mpPrerenderData(mp, group, slug)),
+            bodyEnd: jsonScript(
+              'prerender-data',
+              mpPrerenderData(entry.mp, entry.group, entry.slug)
+            ),
           }
         ),
     })),

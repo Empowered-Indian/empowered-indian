@@ -8,6 +8,7 @@ import {
   AccordionTrigger,
 } from '@/components/ui/accordion'
 import Seo from './common/Seo'
+import { buildStaticPageSeo } from '../utils/sitePages.js'
 import { StaticPage, BACK_LINK, TEXT_LINK } from './common/StaticPage'
 
 const FAQ_SECTIONS = [
@@ -35,11 +36,7 @@ function FAQ() {
 
   return (
     <StaticPage title="Frequently Asked Questions">
-      <Seo
-        title="FAQ: MPLADS, the MP fund and this site"
-        description="Answers to common questions about MPLADS (the MP fund), how much MPs get and spend, where the data comes from, and how to use the Empowered Indian dashboard."
-        path="/faq"
-      />
+      <Seo {...buildStaticPageSeo('/faq')} />
       <div className="mb-8 rounded-xl border bg-slate-50 p-4 sm:p-5">
         <p className="m-0 text-[0.9375rem] text-muted-foreground">
           Click on any section below to expand and view detailed information.

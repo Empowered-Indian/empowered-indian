@@ -8,13 +8,14 @@
 import { readdir, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { SITE_URL as CANONICAL_ORIGIN, canonicalUrl } from '../src/utils/seoContent.js'
+import { GUIDES } from '../src/content/guides.js'
 import { FRONTEND_DIR, SITE_URL, loadSeoData, mpEntries, stateEntries } from './lib/seo-data.mjs'
 
 const PUBLIC_DIR = path.join(FRONTEND_DIR, 'public')
 const XMLNS = 'http://www.sitemaps.org/schemas/sitemap/0.9'
 const MAX_URLS_PER_SITEMAP = 50000
 
-// Static routes. `data: true` = content changes with each data sync (gets <lastmod>).
+// Static routes (not /mplads/search: it is noindex). `data: true` = content changes with each data sync (gets <lastmod>).
 const STATIC_ROUTES = [
   { path: '/' },
   { path: '/mplads', data: true },
@@ -22,12 +23,13 @@ const STATIC_ROUTES = [
   { path: '/mplads/states', data: true },
   { path: '/mplads/track-area', data: true },
   { path: '/mplads/compare', data: true },
-  { path: '/mplads/search' },
   { path: '/mplads/report' },
   { path: '/about-us' },
   { path: '/faq' },
   { path: '/privacy-policy' },
   { path: '/terms-of-service' },
+  // MPLADS guides (src/content/guides.js).
+  ...GUIDES.map(guide => ({ path: guide.path })),
 ]
 
 const escapeXml = value =>

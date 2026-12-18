@@ -7,6 +7,7 @@ import { sanitizeInput } from '../../../utils/inputSanitization'
 import { mpladsAPI } from '../../../services/api/mplads'
 import ComparisonBarChart from '../components/Charts/ComparisonBarChart'
 import Seo from '@/components/common/Seo'
+import { buildStaticPageSeo } from '../../../utils/sitePages.js'
 import { StatGroup } from '@/components/common/page'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -330,11 +331,7 @@ const Compare = () => {
 
   return (
     <div className="w-full p-4 md:p-6">
-      <Seo
-        title="Compare MPs: MP fund (MPLADS) spending side by side"
-        description="Compare how much MPs were allocated, spent and completed from their MP fund (MPLADS)."
-        path="/mplads/compare"
-      />
+      <Seo {...buildStaticPageSeo('/mplads/compare')} />
 
       <div className="mb-8">
         <h1 className="mb-2 text-2xl sm:text-3xl">Compare Constituencies</h1>

@@ -5,7 +5,7 @@ import { worksAPI } from '../../../services/api/works'
 import { CACHE_TIMES } from '../../../utils/constants/api'
 import ProjectListing from '../components/Projects/ProjectListing'
 import Seo from '../../common/Seo'
-import { breadcrumbList } from '../../../utils/seoContent.js'
+import { buildStaticPageSeo } from '../../../utils/sitePages.js'
 import { Button } from '@/components/ui/button'
 import {
   Select,
@@ -67,16 +67,7 @@ const TrackArea = () => {
 
   return (
     <div className="w-full min-w-0">
-      <Seo
-        title="Find MPLADS projects in your area"
-        description="Pick your constituency to see every MPLADS project recommended or completed there, with cost, year and payments."
-        path="/mplads/track-area"
-        jsonLd={breadcrumbList([
-          { name: 'Home', path: '/' },
-          { name: 'MPLADS', path: '/mplads' },
-          { name: 'Find Projects', path: '/mplads/track-area' },
-        ])}
-      />
+      <Seo {...buildStaticPageSeo('/mplads/track-area')} />
       <PageHeader
         className="mb-6"
         title="Find projects in my constituency"

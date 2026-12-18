@@ -5,6 +5,7 @@ import { useMPDetails, useMPWorks } from '../../../hooks/useApi'
 import { getPrerenderedMp } from '../../../utils/prerenderData'
 import { getUtilizationLevel } from '../../../utils/utilization'
 import ProjectListing from '../components/Projects/ProjectListing'
+import RelatedMPs from '../components/RelatedMPs'
 import InfoTooltip from '../components/Common/InfoTooltip'
 import { showSuccessToast, showErrorToast } from '../../../utils/errorHandling'
 import {
@@ -626,6 +627,15 @@ const MPDetail = () => {
           </p>
         </TabsContent>
       </Tabs>
+
+      {mp.state && (
+        <RelatedMPs
+          mpId={String(mp.id || mp._id || effectiveId || '')}
+          state={mp.state}
+          house={String(mp.house || '')}
+          lsTerm={isLokSabha ? Number(lsTerm) || null : null}
+        />
+      )}
     </div>
   )
 }

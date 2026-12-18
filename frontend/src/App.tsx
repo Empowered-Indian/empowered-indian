@@ -10,6 +10,7 @@ import ScrollToTop from './components/common/ScrollToTop'
 import Layout from './components/MPLADS/components/Layout/Layout'
 import { Spinner } from './components/common/page'
 import { Skeleton } from './components/ui/skeleton'
+import { GUIDES } from './content/guides.js'
 
 const Home = lazy(() => import('./components/Home'))
 const PrivacyPolicy = lazy(() => import('./components/PrivacyPolicy'))
@@ -25,6 +26,7 @@ const StateList = lazy(() => import('./components/MPLADS/pages/StateList'))
 const StateDetail = lazy(() => import('./components/MPLADS/pages/StateDetail'))
 const MPList = lazy(() => import('./components/MPLADS/pages/MPList'))
 const MPDetail = lazy(() => import('./components/MPLADS/pages/MPDetail'))
+const GuidePage = lazy(() => import('./components/MPLADS/pages/GuidePage'))
 const Admin = lazy(() => import('./components/MPLADS/pages/Admin'))
 const Login = lazy(() => import('./components/MPLADS/pages/Login'))
 const EmailVerification = lazy(() => import('./components/EmailVerification'))
@@ -124,6 +126,13 @@ function App() {
                 />
                 <Route path="mps" element={withRouteFallback(<MPList />, 'mplads')} />
                 <Route path="mps/:mpId" element={withRouteFallback(<MPDetail />, 'mplads')} />
+                {GUIDES.map(guide => (
+                  <Route
+                    key={guide.path}
+                    path={guide.path.replace('/mplads/', '')}
+                    element={withRouteFallback(<GuidePage path={guide.path} />, 'mplads')}
+                  />
+                ))}
                 <Route
                   path="admin"
                   element={withRouteFallback(

@@ -1,16 +1,13 @@
 import { Link } from 'react-router-dom'
 import Seo from './common/Seo'
+import { buildStaticPageSeo } from '../utils/sitePages.js'
 import { StaticPage, PROSE, BACK_LINK, TEXT_LINK } from './common/StaticPage'
 import { cn } from '@/lib/utils'
 
 function AboutUs() {
   return (
     <>
-      <Seo
-        title="About Us"
-        description="Empowered Indian is a citizen-first transparency platform that makes Indian government data, from MPLADS fund utilisation to MP profiles, visible, searchable and accountable."
-        path="/about-us"
-      />
+      <Seo {...buildStaticPageSeo('/about-us')} />
       <StaticPage title="About Us">
         <section className="mb-12">
           <p className="m-0 font-display text-[1.375rem] font-medium italic leading-relaxed text-foreground max-sm:text-[1.2rem]">
