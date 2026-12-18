@@ -407,7 +407,9 @@ const getMPDetails = async (req, res, next) => {
           inProgressPayments: mpSummary?.inProgressPayments || 0,
           // Keep missing match data distinct from a measured 0% in MP reports.
           paymentGapPercentage:
-            mpSummary?.inProgressPayments == null ? null : (mpSummary.paymentGapPercentage ?? null),
+            (mpSummary?.inProgressPayments ?? null) === null
+              ? null
+              : (mpSummary.paymentGapPercentage ?? null),
           completionRate:
             mpSummary?.completionRate ||
             Math.min(
